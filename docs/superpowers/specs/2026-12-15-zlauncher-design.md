@@ -16,7 +16,7 @@ Launcher de Minecraft Java **extremamente simples**, para o autor e alguns amigo
 **Objetivos (MVP)**
 - Linux x64 e Windows x64.
 - Versões atuais do Minecraft (releases **≥ 1.21**; não há suporte a versões antigas).
-- Loaders: Vanilla, Fabric, Quilt.
+- Loaders: Vanilla, Fabric.
 - Múltiplas instâncias (criar, renomear, duplicar, excluir, abrir pasta).
 - Modo offline (só nome do jogador).
 - Java baixado e gerenciado automaticamente pelo launcher.
@@ -30,7 +30,7 @@ Launcher de Minecraft Java **extremamente simples**, para o autor e alguns amigo
 
 **Não-objetivos**
 - macOS, Linux ARM, Windows ARM, x86 32-bit.
-- Forge, NeoForge, versões antigas (formato legado de natives/argumentos `minecraftArguments`).
+- Forge, NeoForge, Quilt, versões antigas (formato legado de natives/argumentos `minecraftArguments`).
 - Snapshots no fluxo padrão (pode existir toggle avançado depois; não no MVP).
 - Skins, notícias, temas, CurseForge, modpacks de terceiros.
 
@@ -52,10 +52,10 @@ Java: **gerenciado pelo launcher** (decisão discutida). Detectar Java do sistem
 
 ## 4. Stack
 
-- Go (versão estável atual, 1.27.x).
+- Go 1.25 (instalado: go1.25.5).
 - Wails **v3** (v3.1.0 estável em 2026-11). Builder deve confirmar comandos de build/empacotamento na doc do Wails v3.
 - Frontend: Svelte 5 + Vite (template Svelte do Wails). Sem framework de UI pesado; CSS próprio simples.
-- Dependências Go: preferir stdlib. Permitido: `github.com/google/uuid` (opcional, pode-se fazer à mão), `golang.org/x/sync/errgroup`.
+- Dependências Go: preferir stdlib. Permitido: `golang.org/x/sync/errgroup`, `golang.org/x/text` (NFD do slug).
 
 ## 5. Arquitetura
 
@@ -64,7 +64,7 @@ Core em Go 100% independente da UI, testável sem Wails. A camada Wails só exp�
 ```
 cmd/zlauncher/            main + bootstrap Wails
 internal/paths/           diretórios de dados por OS
-internal/meta/            clientes: Mojang manifest/version, Fabric meta, Quilt meta, Java runtime
+internal/meta/            clientes: Mojang manifest/version, Fabric meta, Java runtime
 internal/profile/         merge vanilla+loader -> perfil resolvido; avaliação de rules
 internal/download/        fila de downloads paralela com verificação sha1 e retry
 internal/javart/          instalação do runtime Java da Mojang
@@ -79,7 +79,7 @@ Fluxo do botão **Jogar**:
 1. Valida nome do jogador e instância.
 2. `prepare(instance)`: resolve perfil (§7), garante Java (§8), baixa client jar, libraries, asset index e objetos (§6) — tudo com progresso.
 3. `launch`: monta comando (§10), inicia processo, captura stdout/stderr em `logs/launcher-latest.log` da instância.
-4. Se o processo sair com código ≠ 0 em menos de ~30s, UI mostra "O jogo fechou com erro" + botão "ver log".
+4. Se o processo sair com código ≠ 0 (e não foi "Forçar fechar"), UI mostra "O jogo fechou com erro" + botão "ver log".
 
 `prepare` é idempotente: arquivos com sha1 correto não são baixados de novo. Se metadados estiverem em cache e a rede falhar, ainda tenta lançar (modo offline de rede).
 
@@ -115,13 +115,12 @@ Raiz de dados:
   "minecraftVersion": "26.4",
   "loader": { "type": "fabric", "version": "0.20.1" },
   "memoryMB": 4096,
-  "javaPathOverride": "",
   "extraJvmArgs": [],
   "createdAt": "2026-12-15T12:00:00Z",
   "lastPlayedAt": null
 }
 ```
-`loader.type` ∈ `vanilla | fabric | quilt`; para vanilla, `loader.version` = `""`.
+`loader.type` ∈ `vanilla | fabric`; para vanilla, `loader.version` = `""`.
 
 Todas as escritas de JSON: escrever em arquivo temporário no mesmo diretório e `rename` (atômico) — evita corromper instância se o app fechar no meio.
 
@@ -130,20 +129,15 @@ Todas as escritas de JSON: escrever em arquivo temporário no mesmo diretório e
 ### 7.1 Mojang (verificado)
 - Manifest: `https://piston-meta.mojang.com/mc/game/version_manifest_v2.json` → `latest.release`, `versions[]` com `{id, type, url, sha1, releaseTime}`.
 - **Versionamento novo**: desde 2026 as versões são `26.1`, `26.2`, …, `26.4`. Não parsear como semver para ordenar; usar a **ordem do manifest** (mais nova primeiro). Lista de versões na UI = `type == "release"` e `releaseTime` ≥ releaseTime de `1.21`.
-- Version JSON (url do manifest, validar sha1) tem: `id`, `mainClass`, `javaVersion {component, majorVersion}` (26.4 → `java-runtime-epsilon`, 25), `assetIndex {id, sha1, size, url}`, `downloads.client {sha1, size, url}`, `libraries[]`, `arguments {game[], jvm[]}`. `logging` pode ser `null` → ignorar logging no MVP.
+- Version JSON (url do manifest, validar sha1) tem: `id`, `mainClass`, `javaVersion {component, majorVersion}` (26.4 → `java-runtime-epsilon`, 25), `assetIndex {id, sha1, size, url}`, `downloads.client {sha1, size, url}`, `libraries[]`, `arguments {game[], jvm[]}`. `logging` existe em 26.4 (config log4j com `${path}`) → ignorar no MVP.
 
 ### 7.2 Fabric (verificado)
 - Versões de jogo suportadas: `GET https://meta.fabricmc.net/v2/versions/game` (`[{version, stable}]`).
 - Loaders para um jogo: `GET https://meta.fabricmc.net/v2/versions/loader/{mc}` → `[{loader:{version, stable, ...}, ...}]`. Escolher o primeiro com `loader.stable == true` como padrão.
-- Perfil: `GET https://meta.fabricmc.net/v2/versions/loader/{mc}/{loader}/profile/json` → `{id, inheritsFrom, mainClass, arguments{game[], jvm[]}, libraries[]}`. Libraries no formato `{name: "group:artifact:version", url: "<maven base>", sha1?, size?}` (Fabric atualmente inclui sha1/size).
+- Perfil: `GET https://meta.fabricmc.net/v2/versions/loader/{mc}/{loader}/profile/json` → `{id, inheritsFrom, mainClass, arguments{game[], jvm[]}, libraries[]}`. Libraries no formato `{name: "group:artifact:version", url: "<maven base>", sha1?, size?}` (sha1/size vêm nas libs de terceiros como ASM e mixin, mas **não** na própria `fabric-loader`; lib sem sha1 é baixada sem verificação de hash, ver §9).
+- Na UI de nova instância com Fabric: listar só as releases de §7.1 cujo id aparece em `/v2/versions/game` (Fabric atrasa em versões novas do MC).
 
-### 7.3 Quilt (verificado, com ressalvas)
-- `GET https://meta.quiltmc.org/v3/versions/loader/{mc}`, perfil em `.../v3/versions/loader/{mc}/{loader}/profile/json` (mesmo formato do Fabric).
-- **Ressalvas observadas em 2026-12-15:**
-  1. Quilt **não tem perfil para 26.4** (última release); retorna 404. Quilt atrasa em relação ao Fabric.
-  2. A lista de loaders **não vem ordenada** (veio `0.20.0-beta.9` antes de `0.30.2`). Ordenar por comparação de versão (componentes numéricos; versão sem `-beta`/pré-release > com pré-release) e escolher a maior **estável** como padrão.
-  3. Libraries do Quilt **não trazem sha1**. Baixar sem verificação de hash, mas checar `Content-Length`/tamanho > 0 e não re-baixar se já existir.
-- Na UI de nova instância: se loader = Quilt, só listar versões do MC para as quais `/v3/versions/loader/{mc}` retorna lista não vazia; se nenhuma loader estável existir para a versão, mostrar "Quilt ainda não suporta esta versão".
+### 7.3 Quilt — fora do MVP (ver §2)
 
 ### 7.4 Coordenada maven → caminho
 `group:artifact:version[:classifier]` → `group com '.' trocado por '/'`/`artifact`/`version`/`artifact-version[-classifier].jar`. URL = `<maven base>` (garantir `/` final) + caminho.
@@ -168,7 +162,7 @@ jvmArgs    = vanilla.arguments.jvm ++ loader.arguments.jvm
 gameArgs   = vanilla.arguments.game ++ loader.arguments.game
 javaVersion, assetIndex, client download = vanilla
 ```
-Perfis Fabric/Quilt são **autocontidos**: só trazem libraries + mainClass + args; client jar, assets e Java vêm do vanilla. Em 26.x o jogo vem sem ofuscação, então o perfil Fabric **não** traz `intermediary` (verificado: só ASM, sponge-mixin, fabric-loader). Validar que `inheritsFrom == instance.minecraftVersion`; se não bater, erro. `${version_name}` = `id` do perfil do loader (ou id vanilla).
+Perfis Fabric são **autocontidos**: só trazem libraries + mainClass + args; client jar, assets e Java vêm do vanilla. Em 26.x o jogo vem sem ofuscação, então o perfil Fabric **não** traz `intermediary` (verificado: só ASM, sponge-mixin, fabric-loader). Validar que `inheritsFrom == instance.minecraftVersion`; se não bater, erro. `${version_name}` = `id` do perfil do loader (ou id vanilla).
 
 Cuidado: o Fabric tem um argumento JVM com espaços: `"-DFabricMcEmu= net.minecraft.client.main.Main "`. Cada string do array é **um único argumento** — nunca dividir por espaço.
 
@@ -183,7 +177,6 @@ Cuidado: o Fabric tem um argumento JVM com espaços: `"-DFabricMcEmu= net.minecr
   - `type: "link"` → symlink para `target` (Linux). No Windows, links não devem aparecer; se aparecerem, copiar o alvo.
 - Destino: `<root>/runtimes/<component>/`. Gravar `<root>/runtimes/<component>/.version` com `version.name` após sucesso; se o `version.name` do índice mudar, reinstalar.
 - Executável: Linux `bin/java`; Windows `bin/javaw.exe` (sem janela de console).
-- Se `javaPathOverride` estiver preenchido: rodar `<path> -version`, extrair major (primeiro número de `version "X..."` em stderr), e se < `javaVersion.majorVersion` mostrar erro claro e não lançar.
 
 ## 9. Downloads e verificações
 
@@ -192,12 +185,11 @@ Cuidado: o Fabric tem um argumento JVM com espaços: `"-DFabricMcEmu= net.minecr
 - Pular se arquivo existe e (sha1 bate ou, sem sha1, tamanho > 0).
 - Baixar em `destPath + ".part"`, calcular sha1 em streaming, `rename` ao final. Mismatch → apagar e retry.
 - Retry: 3 tentativas com backoff (1s, 3s, 9s). Timeout por request de conexão ~15s; sem timeout total para arquivos grandes (usar timeout de inatividade).
-- Progresso: evento `download:progress {done, total, bytesDone, bytesTotal, phase}` com `phase ∈ java | libraries | client | assets`, emitido no máximo a cada ~100ms.
+- Progresso: evento `prepare:progress {id, phase, done, total}` com `phase ∈ metadata | java | libraries | client | assets`, emitido no máximo a cada ~100ms.
 - Assets: índice `assetIndex.url` → `assets/indexes/<id>.json`; para cada `objects[*].hash`: URL `https://resources.download.minecraft.net/<hash[0:2]>/<hash>`, destino `assets/objects/<hash[0:2]>/<hash>`. (~485 MB na primeira vez para 26.4.)
 
 **Verificações com mensagem amigável** (texto em PT-BR, sem jargão; detalhe técnico vai para o log)
 - Nome do jogador: 3–16 caracteres, `[A-Za-z0-9_]`. Erro inline.
-- Espaço em disco: antes do primeiro `prepare`, se livre < 2 GB → aviso bloqueante "Pouco espaço em disco".
 - Sem internet e sem cache: "Sem conexão. Na primeira vez é preciso internet para baixar o jogo."
 - RAM: padrão = `clamp(totalRAM/4, 2048, 6144)` MB arredondado para 512. Slider avançado limitado a `totalRAM - 2048`.
 - Jogo já rodando nesta instância: impedir segundo launch da mesma instância.
@@ -208,7 +200,7 @@ Cuidado: o Fabric tem um argumento JVM com espaços: `"-DFabricMcEmu= net.minecr
 Comando: `<java> <jvmArgs...> <mainClass> <gameArgs...>`
 
 - Verificado no JSON de 26.4: os game args incondicionais são só `--username --version --gameDir --assetsDir --assetIndex --uuid --accessToken --clientId --xuid --versionType`; `--demo`, `--width/--height` e `--quickPlay*` estão todos atrás de `features` (portanto desligados). JVM args usam `${natives_directory}/java`, `/jna`, `/lwjgl`, `/netty`.
-- **Ainda não houve launch real.** Primeira tarefa do plano: spike que lança vanilla 26.4 offline no Linux com o comando montado a partir de `testdata/mojang-26.4.json`, para confirmar §10 antes do resto.
+- **Ainda não houve launch real.** O primeiro launch real é a Task 6 do plano (CLI de dev); se divergir deste §, corrigir o spec.
 - Expandir cada entrada de `arguments.jvm/game`: string → 1 arg; objeto → se rules permitem, `value` (string ou array de strings).
 - Substituir placeholders em cada arg:
 
@@ -223,20 +215,17 @@ Comando: `<java> <jvmArgs...> <mainClass> <gameArgs...>`
 | `${auth_access_token}` | `0` |
 | `${clientid}` | `""` |
 | `${auth_xuid}` | `""` |
-| `${user_type}` | `legacy` |
 | `${version_type}` | `release` |
 | `${natives_directory}` | `<root>/natives/<instance-id>` (criar; limpar antes de cada launch) |
 | `${launcher_name}` | `zlauncher` |
 | `${launcher_version}` | versão do app |
 | `${classpath}` | jars das libraries resolvidas + client jar no fim, juntados por `;` (Windows) ou `:` (Linux) |
-| `${library_directory}` | `<root>/libraries` |
-| `${classpath_separator}` | `;` ou `:` |
 | desconhecido | string vazia + log de aviso |
 
   Nota: os JVM args de 26.4 usam subcaminhos como `${natives_directory}/lwjgl`; a substituição é textual, então funciona naturalmente. Natives novos vêm dentro dos jars de classifier `natives-*` no classpath — o LWJGL extrai sozinho; **não** extrair nada manualmente.
 - Antes dos JVM args do perfil, adicionar `-Xms512m -Xmx<memoryMB>m` e depois os `extraJvmArgs` da instância.
 - Entradas de `gameArgs` cujo valor após substituição fica vazio **junto com sua flag** (ex.: `--clientId ""`) podem ser mantidas — o jogo aceita. Não tentar ser esperto.
-- Processo: `exec.Command`, `Dir = game_directory`. Windows: `SysProcAttr{HideWindow: true, CreationFlags: CREATE_NO_WINDOW}`. stdout+stderr → arquivo de log da instância. Atualizar `lastPlayedAt`.
+- Processo: `exec.Command`, `Dir = game_directory`. Windows: nada especial — `javaw.exe` não abre console. **Não** usar `HideWindow` (pode esconder a janela do jogo). stdout+stderr → arquivo de log da instância. Atualizar `lastPlayedAt`.
 
 **UUID offline** (compatível com Java `UUID.nameUUIDFromBytes`): `md5("OfflinePlayer:" + nome)`, depois `b[6] = b[6]&0x0f | 0x30`, `b[8] = b[8]&0x3f | 0x80`, formatar como UUID. Vetores de teste:
 - `Steve` → `5627dd98-e6be-3c21-b8a8-e92344183641`
@@ -246,7 +235,7 @@ Comando: `<java> <jvmArgs...> <mainClass> <gameArgs...>`
 
 **Export** (`<nome>.zip`, nome sanitizado):
 ```
-zlauncher-instance.json     cópia do instance.json sem javaPathOverride; + "exportedBy": "zlauncher <versão>"
+zlauncher-instance.json     cópia do instance.json + "exportedBy": "zlauncher <versão>"
 minecraft/mods/**
 minecraft/config/**
 minecraft/resourcepacks/**
@@ -260,7 +249,7 @@ minecraft/saves/**           (checkbox, padrão desmarcado)
 **Import**:
 - Aceita `.zip` (diálogo de arquivo; arrastar-e-soltar é nice-to-have).
 - Validar: existe `zlauncher-instance.json`, `formatVersion` suportado, loader suportado.
-- **Segurança (obrigatório):** rejeitar entradas com caminho absoluto, `..`, ou que resolvam fora do diretório destino (zip slip); rejeitar symlinks; limitar tamanho total descompactado (ex.: 4 GB) e número de entradas.
+- **Segurança (obrigatório):** rejeitar entradas com caminho absoluto, `..`, ou que resolvam fora do diretório destino (zip slip); rejeitar symlinks; limitar tamanho total descompactado (ex.: 4 GB, contando os bytes realmente extraídos, não o tamanho declarado no cabeçalho do zip) e número de entradas.
 - Criar nova instância com novo `instance-id` (nome; se já existir, sufixo " (2)"), copiar arquivos para `minecraft/`.
 - `memoryMB` importado é limitado ao máximo da máquina atual.
 - Não baixa nada no import; downloads acontecem no primeiro Jogar.
@@ -283,18 +272,18 @@ Tela principal (iniciante vê só isto):
 ```
 - Primeiro uso: se `playerName` vazio, campo destacado; se não há instâncias, criar automaticamente "Minecraft <latest.release>" vanilla.
 - Menu de contexto / botão "⋯" por instância: Editar, Duplicar, Exportar, Abrir pasta, Excluir (confirmação).
-- Nova/editar instância: nome, versão (dropdown, padrão = última release), loader (Vanilla/Fabric/Quilt, padrão Vanilla), seção **Avançado** recolhida: versão do loader, memória, Java próprio, args JVM extras.
+- Nova/editar instância: nome, versão (dropdown, padrão = última release), loader (Vanilla/Fabric, padrão Vanilla), seção **Avançado** recolhida: versão do loader, memória, args JVM extras.
 - Durante prepare: Jogar vira barra de progresso + Cancelar. Durante jogo: "Jogando…" (botão Forçar fechar no menu ⋯).
 
 ## 13. Testes mínimos
 
-Fixtures reais (baixadas em 2026-12-15) já estão em `testdata/`: `mojang-26.4.json`, `fabric-0.20.1-26.4.json`, `quilt-0.30.2-26.1.json`.
+Fixtures reais (baixadas em 2026-12-15) já estão em `testdata/`: `mojang-26.4.json`, `fabric-0.20.1-26.4.json`.
 
 - `profile`: avaliação de rules (tabela de casos: sem rules, allow os, disallow os, features, last-match-wins, filtro arm64); merge vanilla+fabric com dedupe; montagem de args com fixture de version JSON real de 26.4 e profile Fabric salvos em `testdata/`.
 - `launch`: UUID offline (vetores acima); substituição de placeholders; arg com espaços preservado.
 - `exportimport`: round-trip export→import; zip malicioso com `../evil` e caminho absoluto é rejeitado.
 - `paths`: coordenada maven → caminho/URL.
-- Teste manual por release: Linux e Windows, vanilla/Fabric/Quilt, primeira execução sem cache.
+- Teste manual por release: Linux e Windows, vanilla/Fabric, primeira execução sem cache.
 
 ## 14. Decisões do designer (revisar)
 
@@ -302,8 +291,8 @@ Decididas no spec sem confirmação explícita do usuário:
 
 - **Versões fixadas:** instância nunca atualiza MC nem loader sozinha. Trocar é só pelo Editar.
 - **Import com loader que sumiu:** se o perfil `{mc}/{loader}` retornar 404, usar a última loader estável para aquela versão do MC, gravar no `instance.json` e mostrar aviso não bloqueante. Se a versão do MC não tiver nenhuma loader, erro claro.
-- **Cache de metadados:** version JSONs, perfis de loader e manifests de runtime são imutáveis: cache para sempre (chave = URL/sha1). Manifest da Mojang, listas de versões/loaders do Fabric/Quilt e `all.json` do Java são buscados ao abrir o app e ao abrir "Nova instância", com fallback para o cache se a rede falhar. Sem TTL. Offline sem cache: a tela de nova instância mostra "Sem conexão".
-- **Modelo de processo:** o jogo roda como processo filho com stdout/stderr apontando direto para o arquivo de log (o `*os.File` vai para o filho). Fechar o launcher **não** mata o jogo. O "já está rodando" é só em memória. Os natives são limpos no início de cada launch, não no fim. "Forçar fechar" = `Process.Kill`. Cancelar prepare = cancelar o `context` dos downloads e deixar os `.part`, que são sobrescritos depois.
+- **Cache de metadados:** version JSONs, perfis de loader e manifests de runtime são imutáveis: cache para sempre (chave = URL/sha1). Manifest da Mojang, listas de versões/loaders do Fabric e `all.json` do Java são buscados ao abrir o app e ao abrir "Nova instância", com fallback para o cache se a rede falhar. Sem TTL. Offline sem cache: a tela de nova instância mostra "Sem conexão".
+- **Modelo de processo:** o jogo roda como processo filho com stdout/stderr apontando direto para o arquivo de log (o `*os.File` vai para o filho). Fechar o launcher **não** mata o jogo. O "já está rodando" é só em memória. Os natives são limpos no início de cada launch, não no fim. "Forçar fechar" = `Process.Kill`, e essa saída não conta como erro. Cancelar prepare = cancelar o `context` dos downloads e deixar os `.part`, que são sobrescritos depois.
 - **Slug do instance-id e do nome do zip:** remover acentos (NFD, descartar marcas), minúsculas, tudo fora de `[a-z0-9]` vira `-`, colapsar `-`, cortar em 32 caracteres, fallback `instancia`. O id ganha sufixo de 4 caracteres hex aleatórios. Evita os nomes reservados do Windows por construção.
 - **Distribuição:** Windows = `.exe` portátil único (sem instalador; WebView2 já vem no Win10/11). Linux = binário único em `.tar.gz` (pré-requisito: webkit2gtk, documentado no README). Os dados ficam sempre na raiz de dados do §6, nunca ao lado do exe.
 - **Wails:** v3. Se algo do v3 bloquear de verdade, pode cair para o v2 sem consultar, mantendo o core intacto.
@@ -311,12 +300,11 @@ Decididas no spec sem confirmação explícita do usuário:
 ## 15. Decisões deixadas ao builder
 
 - Estrutura interna exata dos pacotes e nomes de funções.
-- Biblioteca de comparação de versão para Quilt (pode ser função própria simples).
 - Estilo visual (simples, legível, modo escuro por padrão é aceitável).
 - Como empacotar o Windows (build cross a partir do Linux vs. CI em runner Windows) — confirmar na doc do Wails v3.
 
 ## 16. Pós-MVP (registro, não implementar agora)
 
-- Mods: aba "Mods" na instância (avançado): listar `mods/*.jar` (ler `fabric.mod.json`/`quilt.mod.json` para nome/versão), ativar/desativar (renomear para `.jar.disabled`), buscar e instalar do Modrinth (`api.modrinth.com/v2`, filtro `loaders` + `game_versions`), resolver dependências obrigatórias. Exige header `User-Agent` identificando o app.
+- Mods: aba "Mods" na instância (avançado): listar `mods/*.jar` (ler `fabric.mod.json` para nome/versão), ativar/desativar (renomear para `.jar.disabled`), buscar e instalar do Modrinth (`api.modrinth.com/v2`, filtro `loaders` + `game_versions`), resolver dependências obrigatórias. Exige header `User-Agent` identificando o app.
 - `.mrpack` import/export.
 - Login Microsoft.

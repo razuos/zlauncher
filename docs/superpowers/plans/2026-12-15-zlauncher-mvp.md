@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Launcher de Minecraft Java (Linux/Windows x64) com instâncias, Vanilla/Fabric/Quilt, modo offline, Java gerenciado e export/import zip.
+**Goal:** Launcher de Minecraft Java (Linux/Windows x64) com instâncias, Vanilla/Fabric, modo offline, Java gerenciado e export/import zip.
 
 **Architecture:** Core em Go puro em `internal/*`, testável sem UI, exercitado primeiro por um CLI de desenvolvimento (`cmd/zl-cli`). Depois uma fachada (`internal/app`) é exposta a uma UI Wails v3 + Svelte 5 em `cmd/zlauncher` + `frontend/`.
 
@@ -73,7 +73,7 @@ func TestRootLinuxXDG(t *testing.T) { // skip se GOOS != linux
 
 **Files:**
 - Create: `internal/meta/types.go`, `internal/meta/types_test.go`, `internal/profile/rules.go`, `internal/profile/resolve.go`, `internal/profile/profile_test.go`
-- Uses: `testdata/mojang-26.4.json`, `testdata/fabric-0.20.1-26.4.json`, `testdata/quilt-0.30.2-26.1.json`
+- Uses: `testdata/mojang-26.4.json`, `testdata/fabric-0.20.1-26.4.json`
 
 **Interfaces:**
 - Consumes: `paths.MavenPath`, `paths.MavenURL`.
@@ -87,7 +87,7 @@ type Rule struct {
 type Artifact struct { Path, SHA1, URL string; Size int64 } // tags json: path, sha1, url, size
 type Library struct {
     Name      string `json:"name"`
-    URL       string `json:"url,omitempty"`      // maven base (Fabric/Quilt)
+    URL       string `json:"url,omitempty"`      // maven base (Fabric)
     SHA1      string `json:"sha1,omitempty"`     // Fabric
     Size      int64  `json:"size,omitempty"`
     Downloads *struct{ Artifact *Artifact `json:"artifact"` } `json:"downloads,omitempty"` // Mojang
@@ -117,7 +117,7 @@ type Resolved struct {
     Libraries []Lib
     JVMArgs, GameArgs []string // já expandidos pelas rules, ainda COM placeholders
     JavaComponent string; JavaMajor int
-    AssetIndex  meta.VersionJSON.AssetIndex-equivalente (reusar o tipo nomeado em meta: declare `type AssetIndex struct{...}` em meta)
+    AssetIndex meta.AssetIndex
     Client meta.Artifact
 }
 func Resolve(vanilla *meta.VersionJSON, loader *meta.VersionJSON /* nil = vanilla */, env Env) (*Resolved, error)
@@ -153,9 +153,9 @@ func TestResolveFabric(t *testing.T) {
     // ID=="fabric-loader-0.20.1-26.4"; MainClass=="net.fabricmc.loader.impl.launch.knot.KnotClient"
     // Libraries[0].Key=="org.ow2.asm:asm"; nenhuma Key duplicada
     // JVMArgs contém exatamente "-DFabricMcEmu= net.minecraft.client.main.Main " (com espaços)
-    // lib fabric-loader: URL=="https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar", SHA1 != ""
+    // lib fabric-loader: URL=="https://maven.fabricmc.net/net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar", SHA1=="" (o perfil não traz); lib `org.ow2.asm:asm`: SHA1=="ada2141c0cc52ee8f5c48cd5fa4ce0e794f22236"
 }
-func TestResolveInheritsMismatch(t *testing.T) // quilt (inheritsFrom 26.1) + vanilla 26.4 → erro
+func TestResolveInheritsMismatch(t *testing.T) // perfil Fabric com InheritsFrom trocado para "26.1" + vanilla 26.4 → erro
 ```
 - [ ] **Step 2:** `go test ./internal/meta/ ./internal/profile/` → FAIL.
 - [ ] **Step 3:** Implementar.
@@ -172,8 +172,8 @@ func TestResolveInheritsMismatch(t *testing.T) // quilt (inheritsFrom 26.1) + va
 **Interfaces:**
 - Produces:
 ```go
-type Item struct { URL, Dest string; SHA1 string; Size int64 } // Dest absoluto
-type Progress struct { Done, Total int; BytesDone, BytesTotal int64 }
+type Item struct { URL, Dest, SHA1 string } // Dest absoluto
+type Progress struct { Done, Total int }
 type Downloader struct {
     HTTP *http.Client
     Workers int            // 0 → 8
@@ -202,7 +202,7 @@ func TestCancel(t *testing.T)                   // ctx cancelado → retorna con
 ### Task 4: Clientes de metadados com cache
 
 **Files:**
-- Create: `internal/meta/client.go`, `internal/meta/client_test.go`, `internal/meta/version_compare.go`
+- Create: `internal/meta/client.go`, `internal/meta/client_test.go`
 
 **Interfaces:**
 - Consumes: `ParseVersion`, `VersionJSON`.
@@ -216,22 +216,19 @@ type Client struct {
     CacheDir string // <root>/meta
     MojangManifestURL string // padrão "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
     FabricBase string        // padrão "https://meta.fabricmc.net/v2"
-    QuiltBase  string        // padrão "https://meta.quiltmc.org/v3"
 }
 func NewClient(cacheDir string) *Client // preenche os padrões
 func (c *Client) Manifest(ctx context.Context) (*Manifest, error)
 func (c *Client) Releases(ctx context.Context) ([]ManifestVersion, error) // type=="release" e ReleaseTime >= a de "1.21", na ordem do manifest
 func (c *Client) Version(ctx context.Context, id string) (*VersionJSON, error)
-func (c *Client) Loaders(ctx context.Context, loaderType, mc string) ([]LoaderVersion, error) // "fabric"|"quilt"; ordenado, mais nova primeiro
-func (c *Client) LoaderProfile(ctx context.Context, loaderType, mc, loader string) (*VersionJSON, error)
+func (c *Client) FabricGames(ctx context.Context) ([]string, error) // GET {FabricBase}/versions/game → [{version}] → ids
+func (c *Client) Loaders(ctx context.Context, mc string) ([]LoaderVersion, error) // Fabric, na ordem recebida
+func (c *Client) LoaderProfile(ctx context.Context, mc, loader string) (*VersionJSON, error)
 var ErrNotFound = errors.New("not found") // 404 em LoaderProfile/Loaders
-func CompareVersions(a, b string) int // version_compare.go
 ```
-Cache (spec §14): Manifest, Loaders e o `all.json` do Java são "mutáveis": tenta a rede e grava no cache. Se a rede falhar, usa o cache. Sem cache → erro. Version (validar sha1 do manifest) e LoaderProfile são "imutáveis": se estiverem em cache, não vão à rede. Arquivo de cache = `CacheDir/` + caminho derivado da URL (host+path, `/` → subdiretório).
-- Fabric `Loaders`: `GET {FabricBase}/versions/loader/{mc}` → `[{loader:{version,stable}}]`, na ordem recebida. Lista vazia → `ErrNotFound`.
-- Quilt `Loaders`: mesmo endpoint em `QuiltBase`, mas ordenar com `CompareVersions` decrescente. `Stable = !strings.Contains(version, "-")`.
-- `CompareVersions`: separa no primeiro `-` (pré-release). Compara a parte numérica componente a componente como inteiros. Se empatar, sem pré-release > com pré-release; entre duas pré-releases, comparar a string.
-- Perfis: `{base}/versions/loader/{mc}/{loader}/profile/json`. 404 → `ErrNotFound`.
+Cache (spec §14): Manifest, Loaders, FabricGames e o `all.json` do Java são "mutáveis": tenta a rede e grava no cache. Se a rede falhar, usa o cache. Sem cache → erro. Version (validar sha1 do manifest) e LoaderProfile são "imutáveis": se estiverem em cache, não vão à rede. Arquivo de cache = `CacheDir/` + caminho derivado da URL (host+path, `/` → subdiretório).
+- `Loaders`: `GET {FabricBase}/versions/loader/{mc}` → `[{loader:{version,stable}}]`, na ordem recebida. Lista vazia → `ErrNotFound`.
+- Perfis: `{FabricBase}/versions/loader/{mc}/{loader}/profile/json`. 404 → `ErrNotFound`.
 
 - [ ] **Step 1: Testes** (httptest servindo os arquivos de `testdata/` + um manifest mínimo escrito no teste com 26.4, 26.3, 1.21, 1.20.6 e um snapshot)
 ```go
@@ -240,9 +237,8 @@ func TestManifestFallsBackToCache(t *testing.T)  // 1ª chamada ok; servidor fec
 func TestManifestNoCacheNoNet(t *testing.T)      // erro
 func TestVersionCachedNoNetwork(t *testing.T)    // após 1ª chamada, servidor conta 0 requests novos
 func TestVersionSha1Mismatch(t *testing.T)       // erro
-func TestQuiltLoadersSorted(t *testing.T)        // servidor devolve [0.20.0-beta.9, 0.30.2, 0.29.0, 0.31.0-beta.6] → [0.31.0-beta.6, 0.30.2, 0.29.0, 0.20.0-beta.9]; Stable false só nos beta
+func TestFabricGames(t *testing.T)               // servidor devolve [{version:"26.4"},{version:"26.3"}] → ["26.4","26.3"]; cai para o cache sem rede
 func TestLoaderProfile404(t *testing.T)          // errors.Is(err, ErrNotFound)
-func TestCompareVersions(t *testing.T)           // "0.30.2">"0.29.10"; "1.0.0">"1.0.0-beta.1"; "0.10.0">"0.9.0"
 ```
 - [ ] **Step 2:** FAIL. **Step 3:** implementar. **Step 4:** PASS.
 - [ ] **Step 5:** Commit `feat: metadata clients with cache`.
@@ -252,7 +248,7 @@ func TestCompareVersions(t *testing.T)           // "0.30.2">"0.29.10"; "1.0.0">
 ### Task 5: Java runtime gerenciado
 
 **Files:**
-- Create: `internal/javart/javart.go`, `internal/javart/javart_test.go`, `internal/javart/override.go`
+- Create: `internal/javart/javart.go`, `internal/javart/javart_test.go`
 
 **Interfaces:**
 - Consumes: `download.Downloader`, `download.Item`, `download.Progress`.
@@ -268,8 +264,6 @@ type Installer struct {
 }
 func (i *Installer) Ensure(ctx context.Context, component string, onProgress func(download.Progress)) (javaExe string, err error)
 func JavaExe(runtimeDir string) string // linux: bin/java; windows: bin/javaw.exe
-func CheckJava(javaPath string, wantMajor int) error // roda "-version", parse de `version "X...` em stderr; erro PT-BR se X < wantMajor
-func ParseJavaMajor(versionOutput string) (int, error)
 ```
 Comportamento (spec §8): `all[Platform][component][0]` → baixar o manifest (validar sha1) → `files`: directory → mkdir; file → Item com `downloads.raw` (+ chmod 0755 se `executable` e não Windows); link → symlink no Linux, cópia do alvo no Windows. Destino `RuntimesDir/<component>/`. Escrever `.version` com `version.name` no fim. Se o `.version` bate e `JavaExe` existe, retorna sem rede. Se o índice falhar na rede, mas o runtime estiver instalado, usa o instalado.
 
@@ -278,7 +272,6 @@ Comportamento (spec §8): `all[Platform][component][0]` → baixar o manifest (v
 func TestEnsureInstalls(t *testing.T)       // arquivos existem; bin/java é 0755 (linux); link aponta para o alvo; .version gravado
 func TestEnsureIdempotentOffline(t *testing.T) // 2ª chamada com servidor fechado retorna o mesmo exe
 func TestEnsureReinstallsOnNewVersion(t *testing.T)
-func TestParseJavaMajor(t *testing.T) // `openjdk version "25.0.1" 2025-10-21` → 25; `java version "1.8.0_401"` → 8; `openjdk version "21" ...` → 21
 ```
 - [ ] **Step 2:** FAIL. **Step 3:** implementar. **Step 4:** PASS.
 - [ ] **Step 5:** Commit `feat: managed java runtime`.
@@ -307,7 +300,7 @@ type Opts struct {
 func BuildCommand(r *profile.Resolved, javaExe string, o Opts) []string // [javaExe, -Xms512m, -Xmx<M>m, extra..., jvm..., mainClass, game...]
 type Phase string // "metadata"|"java"|"libraries"|"client"|"assets"
 type PrepareProgress struct { Phase Phase; download.Progress }
-type Spec struct { MCVersion, LoaderType, LoaderVersion string; JavaOverride string }
+type Spec struct { MCVersion, LoaderType, LoaderVersion string } // LoaderType: vanilla|fabric
 type Launcher struct { Root string; Meta *meta.Client; DL *download.Downloader; Java *javart.Installer }
 func NewLauncher(root string) *Launcher
 func (l *Launcher) Prepare(ctx context.Context, s Spec, onProgress func(PrepareProgress)) (r *profile.Resolved, javaExe string, err error)
@@ -317,9 +310,9 @@ func Start(argv []string, gameDir, logPath string) (*Process, error)
 Detalhes:
 - Placeholders e valores: tabela do spec §10, exata. Classpath = `Root/libraries/<Lib.Path>` de cada lib, na ordem, + `Root/versions/<mc>/<mc>.jar` no fim, juntados por `ClasspathSep()`. Placeholder desconhecido → `""` + `log.Printf`.
 - `natives_directory` = `Root/natives/<InstanceID>`. `Start` não mexe nele; `Prepare` não; quem chama (CLI/app) faz `os.RemoveAll` + `MkdirAll` antes de `Start`.
-- `Prepare`: Version (+ LoaderProfile se o loader não for vanilla) → Resolve(env do GOOS atual) → Java (`JavaOverride` ? `CheckJava` : `Ensure(JavaComponent)`) → libraries → client (`versions/<mc>/<mc>.jar`) → asset index (`assets/indexes/<id>.json`, sha1) → objetos (`https://resources.download.minecraft.net/<hh>/<hash>` → `assets/objects/<hh>/<hash>`). URL base dos assets é campo `Launcher.AssetsBase`.
-- `Start`: `exec.Command(argv[0], argv[1:]...)`, `Dir=gameDir` (MkdirAll), stdout+stderr = `*os.File` do log (truncado). No Windows, `SysProcAttr{HideWindow:true, CreationFlags:0x08000000}` (CREATE_NO_WINDOW) em `run_windows.go`. `Done` recebe o resultado de `Wait`.
-- `cmd/zl-cli`: flags `-mc` (padrão: latest release), `-loader vanilla|fabric|quilt`, `-loader-version` (padrão: primeiro estável), `-name Steve`, `-instance dev`, `-mem 4096`, `-dry-run` (imprime o argv, um por linha). Usa `paths.Root()`, gameDir `Root/instances/<instance>/minecraft`, log `Root/instances/<instance>/logs/launcher-latest.log`. Imprime progresso em uma linha. Espera o processo e sai com o código dele.
+- `Prepare`: Version (+ LoaderProfile se o loader não for vanilla) → Resolve(env do GOOS atual) → Java (`Ensure(JavaComponent)`) → libraries → client (`versions/<mc>/<mc>.jar`) → asset index (`assets/indexes/<id>.json`, sha1) → objetos (`https://resources.download.minecraft.net/<hh>/<hash>` → `assets/objects/<hh>/<hash>`). URL base dos assets é campo `Launcher.AssetsBase`.
+- `Start`: `exec.Command(argv[0], argv[1:]...)`, `Dir=gameDir` (MkdirAll), stdout+stderr = `*os.File` do log (truncado). No Windows nada especial (`javaw.exe` não abre console); **não** usar `HideWindow`. `Done` recebe o resultado de `Wait`.
+- `cmd/zl-cli`: flags `-mc` (padrão: latest release), `-loader vanilla|fabric`, `-loader-version` (padrão: primeiro estável), `-name Steve`, `-instance dev`, `-mem 4096`, `-dry-run` (imprime o argv, um por linha). Usa `paths.Root()`, gameDir `Root/instances/<instance>/minecraft`, log `Root/instances/<instance>/logs/launcher-latest.log`. Imprime progresso em uma linha. Espera o processo e sai com o código dele.
 
 - [ ] **Step 1: Testes**
 ```go
@@ -354,7 +347,7 @@ type Loader struct { Type string `json:"type"`; Version string `json:"version"` 
 type Instance struct { // JSON exatamente como no spec §6
     ID string `json:"-"`
     FormatVersion int; Name string; MinecraftVersion string; Loader Loader
-    MemoryMB int; JavaPathOverride string; ExtraJVMArgs []string
+    MemoryMB int; ExtraJVMArgs []string
     CreatedAt time.Time; LastPlayedAt *time.Time
 }
 type Store struct { Root string } // instâncias em Root/instances
@@ -373,7 +366,6 @@ func ValidPlayerName(n string) bool                // ^[A-Za-z0-9_]{3,16}$
 func TotalRAMMB() int                              // linux: /proc/meminfo; windows: GlobalMemoryStatusEx via syscall
 func DefaultMemoryMB(totalMB int) int              // clamp(total/4, 2048, 6144), arredondado para baixo a múltiplo de 512
 func MaxMemoryMB(totalMB int) int                  // total-2048, mínimo 2048
-func FreeDiskMB(path string) (int64, error)        // linux: syscall.Statfs; windows: GetDiskFreeSpaceExW
 ```
 
 - [ ] **Step 1: Testes**
@@ -405,13 +397,12 @@ func Export(s *instance.Store, id string, opt ExportOptions, destZip string, lau
 func Import(s *instance.Store, zipPath string) (*instance.Instance, error)
 const MaxUncompressed = 4 << 30; const MaxEntries = 100000
 ```
-Formato e regras: spec §11, exatas. `zlauncher-instance.json` = instance.json sem `javaPathOverride` + `"exportedBy":"zlauncher <versão>"`. Import valida antes de criar a instância (passo 1: varrer todas as entradas; passo 2: extrair em diretório temp dentro de `Root/instances`; passo 3: rename). Em caso de erro, nada fica para trás. Entrada inválida = caminho absoluto, começa com `/` ou `\`, tem letra de drive (`C:`), contém `..` após `path.Clean`, nome com `\`, symlink (mode), fora de `minecraft/` (exceto o json). `memoryMB` limitado por `MaxMemoryMB(TotalRAMMB())`. `loader.type` fora de vanilla/fabric/quilt → erro PT-BR. A resolução da loader que sumiu fica para o Prepare (Task 9).
+Formato e regras: spec §11, exatas. `zlauncher-instance.json` = instance.json + `"exportedBy":"zlauncher <versão>"`. Import valida antes de criar a instância (passo 1: varrer todas as entradas; passo 2: extrair em diretório temp dentro de `Root/instances`; passo 3: rename). Em caso de erro, nada fica para trás. Entrada inválida = caminho absoluto, começa com `/` ou `\`, tem letra de drive (`C:`), contém `..` após `path.Clean`, nome com `\`, symlink (mode), fora de `minecraft/` (exceto o json). `MaxUncompressed` conta os bytes realmente escritos na extração (contador/`io.LimitReader`), nunca o `UncompressedSize64` do cabeçalho. `memoryMB` limitado por `MaxMemoryMB(TotalRAMMB())`. `loader.type` fora de vanilla/fabric → erro PT-BR. A resolução da loader que sumiu fica para o Prepare (Task 9).
 
 - [ ] **Step 1: Testes**
 ```go
 func TestRoundTrip(t *testing.T) // mods/a.jar, config/x.toml, options.txt, saves/w/level.dat, logs/l.txt → export(IncludeSaves:false) → import: tem mods/config/options; não tem saves nem logs; nome "X (2)" se já existir
 func TestExportUsesForwardSlashes(t *testing.T)
-func TestExportOmitsJavaOverride(t *testing.T)
 func TestImportRejectsZipSlip(t *testing.T)   // entradas "minecraft/../../evil.txt", "/abs.txt", "C:/x.txt", "minecraft\\..\\evil" → erro; nenhum arquivo fora de Root; Root/instances sem diretório novo
 func TestImportRejectsSymlink(t *testing.T)
 func TestImportRejectsMissingManifest(t *testing.T)
@@ -439,9 +430,9 @@ func (a *App) GetSettings() (instance.Settings, error)
 func (a *App) SetPlayerName(name string) error              // valida; erro PT-BR "Nome inválido: use 3 a 16 letras, números ou _"
 func (a *App) ListInstances() ([]InstanceView, error)        // InstanceView{ID, Name, MinecraftVersion, LoaderType, LoaderVersion, MemoryMB, Running bool}
 func (a *App) EnsureFirstInstance(ctx context.Context) error // se não há instâncias: cria "Minecraft <latest>" vanilla (spec §12)
-func (a *App) ListMinecraftVersions(ctx context.Context, loaderType string) ([]string, error) // quilt: só versões cujo Loaders != ErrNotFound (fazer em paralelo, limite 8)
-func (a *App) ListLoaderVersions(ctx context.Context, loaderType, mc string) ([]meta.LoaderVersion, error)
-func (a *App) CreateInstance(req InstanceRequest) (InstanceView, error) // InstanceRequest{Name, MinecraftVersion, LoaderType, LoaderVersion("": primeiro estável), MemoryMB(0: padrão), JavaPathOverride, ExtraJVMArgs}
+func (a *App) ListMinecraftVersions(ctx context.Context, loaderType string) ([]string, error) // vanilla: Releases; fabric: Releases filtradas pelos ids de FabricGames
+func (a *App) ListLoaderVersions(ctx context.Context, mc string) ([]meta.LoaderVersion, error)
+func (a *App) CreateInstance(req InstanceRequest) (InstanceView, error) // InstanceRequest{Name, MinecraftVersion, LoaderType, LoaderVersion("": primeiro estável), MemoryMB(0: padrão), ExtraJVMArgs}
 func (a *App) UpdateInstance(id string, req InstanceRequest) (InstanceView, error)
 func (a *App) DuplicateInstance(id string) (InstanceView, error)
 func (a *App) DeleteInstance(id string) error                // erro se Running
@@ -454,17 +445,18 @@ func (a *App) InstanceDir(id string) string; func (a *App) LogPath(id string) st
 func (a *App) SystemInfo() SystemInfo // {TotalRAMMB, DefaultMemoryMB, MaxMemoryMB}
 ```
 Eventos (Name → Data):
-- `prepare:progress` → `{id, phase, done, total, bytesDone, bytesTotal}`
+- `prepare:progress` → `{id, phase, done, total}`
 - `game:started` → `{id}`
-- `game:exited` → `{id, code, crashed bool}`. `crashed` = código ≠ 0 e duração < 30s.
+- `game:exited` → `{id, code, crashed bool}`. `crashed` = código ≠ 0 e a saída não veio de `ForceStop`.
 - `error` → `{id, message}`, com mensagem PT-BR do spec §9.
 
-`Play` (spec §5, §9, §14): nome de jogador inválido → erro. Instância já rodando → erro "Esta instância já está aberta". Livre < 2048 MB em Root → erro "Pouco espaço em disco". Prepare: se `LoaderProfile` der `ErrNotFound`, troca pela primeira loader estável, salva e emite `error` com aviso não bloqueante `{id, message:"Versão do loader indisponível; usando <v>", warning:true}`. Erro de rede sem cache → "Sem conexão. Na primeira vez é preciso internet para baixar o jogo.". Depois limpa os natives, `Start`, atualiza `LastPlayedAt`. Erros técnicos vão para `log` + log da instância; a UI recebe só a mensagem amigável.
+`Play` (spec §5, §9, §14): nome de jogador inválido → erro. Instância já rodando → erro "Esta instância já está aberta". Prepare: se `LoaderProfile` der `ErrNotFound`, troca pela primeira loader estável, salva e emite `error` com aviso não bloqueante `{id, message:"Versão do loader indisponível; usando <v>", warning:true}`. Erro de rede sem cache → "Sem conexão. Na primeira vez é preciso internet para baixar o jogo.". Depois limpa os natives, `Start`, atualiza `LastPlayedAt`. Erros técnicos vão para `log` + log da instância; a UI recebe só a mensagem amigável.
 
 - [ ] **Step 1: Testes** (com `Launcher` apontando para httptest como na Task 6, e um "java" fake: script shell que dorme 1s e sai 0, ou sai 1 imediatamente)
 ```go
 func TestPlayEmitsSequence(t *testing.T)     // prepare:progress… → game:started → game:exited{code:0, crashed:false}
 func TestPlayCrashDetected(t *testing.T)     // java fake sai 1 → crashed:true
+func TestForceStopNotCrash(t *testing.T)     // java fake dorme 30s; ForceStop → game:exited{crashed:false}
 func TestPlayRejectsInvalidName(t *testing.T)
 func TestPlayRejectsWhileRunning(t *testing.T)
 func TestLoaderFallbackOn404(t *testing.T)   // instance.json passa a ter a nova versão; evento warning
@@ -484,12 +476,12 @@ func TestEnsureFirstInstance(t *testing.T)   // cria uma; segunda chamada não c
 - Create: `cmd/zlauncher/main.go` (ou o layout que o template do Wails v3 exigir, documentado no commit), `internal/app/wails.go` se necessário (adaptador `Emit` → eventos Wails), `frontend/**`, `Taskfile.yml`/build config do template, `README.md`
 
 **Interfaces:**
-- Consumes: `app.App` inteiro (Task 9) exposto como serviço Wails. Diálogos nativos do Wails para escolher zip (import), destino (export) e Java próprio. "Abrir pasta" via `exec` de `xdg-open`/`explorer` em `internal/app` (`OpenInstanceDir(id)`, `OpenLog(id)`).
+- Consumes: `app.App` inteiro (Task 9) exposto como serviço Wails. Diálogos nativos do Wails para escolher zip (import) e destino (export). "Abrir pasta" via `exec` de `xdg-open`/`explorer` em `internal/app` (`OpenInstanceDir(id)`, `OpenLog(id)`).
 
 UI (spec §12, exatamente):
 - Tela principal: cabeçalho "zlauncher" + campo "Jogador" (salva ao perder o foco; erro inline se inválido). Lista de instâncias (nome; "26.4 · Fabric"), clicar seleciona. Botões "+ Nova instância" e "Importar". Rodapé com o botão grande "JOGAR" para a instância selecionada. Durante o prepare, o rodapé vira barra de progresso com texto da fase (`Baixando Java`, `Baixando bibliotecas`, `Baixando o jogo`, `Baixando assets 812/4210`) + "Cancelar". Enquanto roda: "Jogando…".
 - Menu "⋯" por instância: Editar, Duplicar, Exportar (diálogo com checkboxes "Incluir configurações (options.txt)" marcado e "Incluir mundos" desmarcado), Abrir pasta, Forçar fechar (só rodando), Excluir (confirmação "Excluir <nome>? Isso apaga mundos e mods desta instância.").
-- Modal Nova/Editar: Nome, Versão (dropdown, padrão = primeira da lista), Loader (Vanilla/Fabric/Quilt). "Avançado" recolhido: versão do loader, memória (slider 2048..Max, passo 512), Java próprio (caminho + botão escolher), args JVM extras (um por linha). Quilt sem versões → texto "Quilt ainda não suporta esta versão".
+- Modal Nova/Editar: Nome, Versão (dropdown, padrão = primeira da lista), Loader (Vanilla/Fabric). "Avançado" recolhido: versão do loader, memória (slider 2048..Max, passo 512), args JVM extras (um por linha).
 - Erros: toast/banner com a mensagem amigável. Em `game:exited{crashed}`: banner "O jogo fechou com erro" + botão "Ver log".
 - No primeiro uso: chamar `EnsureFirstInstance`; se o nome estiver vazio, destacar o campo Jogador e desabilitar JOGAR.
 - Visual: simples, modo escuro, fonte do sistema, sem libs de UI.

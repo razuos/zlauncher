@@ -1,0 +1,73 @@
+package paths
+
+import (
+	"runtime"
+	"testing"
+)
+
+func assertEq(t *testing.T, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestMavenPath(t *testing.T) {
+	p, err := MavenPath("net.fabricmc:fabric-loader:0.20.1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertEq(t, p, "net/fabricmc/fabric-loader/0.20.1/fabric-loader-0.20.1.jar")
+
+	p, err = MavenPath("org.lwjgl:lwjgl:3.4.3-mojang:natives-linux")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertEq(t, p, "org/lwjgl/lwjgl/3.4.3-mojang/lwjgl-3.4.3-mojang-natives-linux.jar")
+
+	if _, err := MavenPath("bad:coord"); err == nil {
+		t.Fatal("want error")
+	}
+}
+
+func TestMavenURL(t *testing.T) {
+	u, err := MavenURL("https://maven.fabricmc.net", "org.ow2.asm:asm:9.10.1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertEq(t, u, "https://maven.fabricmc.net/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar")
+
+	u, err = MavenURL("https://maven.fabricmc.net/", "org.ow2.asm:asm:9.10.1")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertEq(t, u, "https://maven.fabricmc.net/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar")
+}
+
+func TestRootLinuxXDG(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("linux only")
+	}
+	t.Setenv("XDG_DATA_HOME", "/tmp/xdg")
+	r, err := Root()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertEq(t, r, "/tmp/xdg/zlauncher")
+
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("HOME", "/tmp/home")
+	r, err = Root()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	assertEq(t, r, "/tmp/home/.local/share/zlauncher")
+}
+
+func TestClasspathSep(t *testing.T) {
+	want := ":"
+	if runtime.GOOS == "windows" {
+		want = ";"
+	}
+	assertEq(t, ClasspathSep(), want)
+}

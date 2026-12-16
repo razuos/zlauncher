@@ -25,15 +25,28 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Install Linux desktop build dependencies
-        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev 
+
+      - name: Cache node_modules
+        id: cache-node-modules
+        uses: actions/cache@v4
+        with:
+          path: frontend/node_modules
+          key: node-modules-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
 
       - name: Install frontend dependencies
-        run: npm --prefix frontend ci
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm --prefix frontend ci --prefer-offline
+
+      - name: Run checks
+        run: make check
 
       - name: Build release packages
+        if: startsWith(gitea.ref, 'refs/tags/v') || gitea.event_name == 'workflow_dispatch'
         run: make release
 
       - name: Upload build artifacts
+        if: startsWith(gitea.ref, 'refs/tags/v') || gitea.event_name == 'workflow_dispatch'
         uses: https://github.com/christopherHX/gitea-upload-artifact@v4
         with:
           name: zlauncher-${{ gitea.ref_name }}

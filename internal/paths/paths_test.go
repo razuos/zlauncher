@@ -1,6 +1,8 @@
 package paths
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 )
@@ -44,24 +46,29 @@ func TestMavenURL(t *testing.T) {
 	assertEq(t, u, "https://maven.fabricmc.net/org/ow2/asm/asm/9.10.1/asm-9.10.1.jar")
 }
 
-func TestRootLinuxXDG(t *testing.T) {
-	if runtime.GOOS != "linux" {
-		t.Skip("linux only")
-	}
-	t.Setenv("XDG_DATA_HOME", "/tmp/xdg")
+func TestRootPortable(t *testing.T) {
+	t.Setenv("ZLAUNCHER_ROOT", "")
 	r, err := Root()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	assertEq(t, r, "/tmp/xdg/zlauncher")
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	want := filepath.Join(filepath.Dir(exe), "data")
+	assertEq(t, r, want)
 
-	t.Setenv("XDG_DATA_HOME", "")
-	t.Setenv("HOME", "/tmp/home")
+	tmp := t.TempDir()
+	t.Setenv("ZLAUNCHER_ROOT", tmp)
 	r, err = Root()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	assertEq(t, r, "/tmp/home/.local/share/zlauncher")
+	assertEq(t, r, tmp)
 }
 
 func TestClasspathSep(t *testing.T) {

@@ -1,7 +1,6 @@
 package paths
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,26 +8,20 @@ import (
 	"strings"
 )
 
-// Root returns the OS-specific zlauncher data directory.
-// Linux: $XDG_DATA_HOME/zlauncher (fallback ~/.local/share/zlauncher).
-// Windows: %APPDATA%\zlauncher.
+// Root returns the portable zlauncher data directory next to the executable (<exe-dir>/data),
+// or ZLAUNCHER_ROOT if set (useful during development with `go run` / `wails3 dev`).
 func Root() (string, error) {
-	if runtime.GOOS == "windows" {
-		appData := os.Getenv("APPDATA")
-		if appData == "" {
-			return "", errors.New("APPDATA environment variable is not set")
-		}
-		return filepath.Join(appData, "zlauncher"), nil
+	if override := os.Getenv("ZLAUNCHER_ROOT"); override != "" {
+		return filepath.Abs(override)
 	}
-
-	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
-		return filepath.Join(xdg, "zlauncher"), nil
-	}
-	home, err := os.UserHomeDir()
+	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(home, ".local", "share", "zlauncher"), nil
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Join(filepath.Dir(exe), "data"), nil
 }
 
 // MavenPath converts a Maven coordinate "group:artifact:version[:classifier]"

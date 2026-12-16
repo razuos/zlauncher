@@ -85,9 +85,8 @@ Fluxo do botão **Jogar**:
 
 ## 6. Diretórios e arquivos
 
-Raiz de dados:
-- Linux: `$XDG_DATA_HOME/zlauncher` (fallback `~/.local/share/zlauncher`)
-- Windows: `%APPDATA%\zlauncher`
+Raiz de dados (100% portátil):
+- `<dir-do-executável>/data` (ou `$ZLAUNCHER_ROOT` em desenvolvimento). Dados da webview (WebView2/WebKitGTK) ficam em `<root>/webview`.
 
 ```
 <root>/
@@ -294,7 +293,7 @@ Decididas no spec sem confirmação explícita do usuário:
 - **Cache de metadados:** version JSONs, perfis de loader e manifests de runtime são imutáveis: cache para sempre (chave = URL/sha1). Manifest da Mojang, listas de versões/loaders do Fabric e `all.json` do Java são buscados ao abrir o app e ao abrir "Nova instância", com fallback para o cache se a rede falhar. Sem TTL. Offline sem cache: a tela de nova instância mostra "Sem conexão".
 - **Modelo de processo:** o jogo roda como processo filho com stdout/stderr apontando direto para o arquivo de log (o `*os.File` vai para o filho). Fechar o launcher **não** mata o jogo. O "já está rodando" é só em memória. Os natives são limpos no início de cada launch, não no fim. "Forçar fechar" = `Process.Kill`, e essa saída não conta como erro. Cancelar prepare = cancelar o `context` dos downloads e deixar os `.part`, que são sobrescritos depois.
 - **Slug do instance-id e do nome do zip:** remover acentos (NFD, descartar marcas), minúsculas, tudo fora de `[a-z0-9]` vira `-`, colapsar `-`, cortar em 32 caracteres, fallback `instancia`. O id ganha sufixo de 4 caracteres hex aleatórios. Evita os nomes reservados do Windows por construção.
-- **Distribuição:** Windows = `.exe` portátil único (sem instalador; WebView2 já vem no Win10/11). Linux = binário único em `.tar.gz` (pré-requisito: webkit2gtk, documentado no README). Os dados ficam sempre na raiz de dados do §6, nunca ao lado do exe.
+- **Distribuição:** Windows = `.exe` portátil único (sem instalador; WebView2 já vem no Win10/11). Linux = binário único em `.tar.gz` (pré-requisito: webkit2gtk, documentado no README). Todos os dados (incluindo cache da webview) ficam em `<dir-do-executável>/data` (instalação 100% portátil).
 - **Wails:** v3. Se algo do v3 bloquear de verdade, pode cair para o v2 sem consultar, mantendo o core intacto.
 
 ## 15. Decisões deixadas ao builder

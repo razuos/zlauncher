@@ -51,3 +51,19 @@ Comandos disponíveis via `Makefile`:
 - `make app` — gera o binário de produção em `build/zlauncher` (no Linux usa `-tags gtk3,production`).
 - `make check` — executa checagem e build do frontend, `gofmt`, `go vet`, `go test -race ./...` e cross-build para Windows (`GOOS=windows GOARCH=amd64`).
 - `make cli` — gera o CLI de desenvolvimento em `build/zl-cli`.
+- `make release-linux` — gera o binário otimizado de produção em `build/zlauncher` (`-tags gtk3,production -ldflags "-s -w"`) e empacota `build/zlauncher-linux-amd64.tar.gz`.
+- `make release-windows` — gera o executável GUI portátil `build/zlauncher.exe` (`-tags production -ldflags "-s -w -H windowsgui"`).
+- `make release` — executa `release-linux` e `release-windows` para gerar todos os artefatos de distribuição em `build/`.
+
+## Builds de release (Linux e Windows)
+
+Os dois artefatos de distribuição podem ser gerados diretamente a partir de uma máquina Linux:
+
+```sh
+make release
+```
+
+- **Linux (`build/zlauncher-linux-amd64.tar.gz`):** contém o binário `zlauncher` compilado com `-tags gtk3,production`. Basta extrair em qualquer diretório e executar `./zlauncher`.
+- **Windows (`build/zlauncher.exe`):** o cross-compile a partir do Linux funciona diretamente com `CGO_ENABLED=0 GOOS=windows GOARCH=amd64` (sem necessidade de MinGW ou Docker), pois o backend Windows do Wails v3 usa chamadas Win32/WebView2 em Go puro. No Windows, basta executar `zlauncher.exe` (requer WebView2 Runtime, já incluso no Windows 10/11).
+
+Ambos os artefatos são 100% portáteis: todos os dados (instâncias, mundos, mods, bibliotecas, Java gerenciado e cache da WebView) são gravados em `<dir-do-executável>/data`.

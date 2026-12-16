@@ -1,4 +1,4 @@
-.PHONY: check fmt vet test cli app dev frontend windows
+.PHONY: check fmt vet test cli app dev frontend windows release-linux release-windows release
 
 UNAME_S := $(shell uname -s)
 ifeq ($(UNAME_S),Linux)
@@ -35,3 +35,12 @@ dev: frontend
 
 windows: frontend
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+
+release-linux: frontend
+	go build -tags gtk3,production -ldflags "-s -w" -o build/zlauncher ./cmd/zlauncher
+	tar -C build -czf build/zlauncher-linux-amd64.tar.gz zlauncher
+
+release-windows: frontend
+	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags production -ldflags "-s -w -H windowsgui" -o build/zlauncher.exe ./cmd/zlauncher
+
+release: release-linux release-windows

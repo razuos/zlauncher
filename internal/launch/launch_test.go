@@ -360,3 +360,34 @@ func TestPrepareOffline(t *testing.T) {
 		t.Errorf("phases = %v, want %v", phases, wantPhases)
 	}
 }
+
+func TestGameEnvGNOMEWaylandFallback(t *testing.T) {
+	base := []string{"WAYLAND_DISPLAY=wayland-0", "DISPLAY=:0", "XDG_CURRENT_DESKTOP=ubuntu:GNOME"}
+
+	got := gameEnv(base, "linux", false)
+	if !slices.Contains(got, "SDL_VIDEO_DRIVER=x11") {
+		t.Fatalf("expected SDL_VIDEO_DRIVER=x11, got %v", got)
+	}
+	if slices.Contains(base, "SDL_VIDEO_DRIVER=x11") {
+		t.Fatalf("gameEnv mutated input slice")
+	}
+
+	// Unchanged when libdecor-cairo is present, non-GNOME, non-linux, no DISPLAY, or user already set SDL_VIDEO_DRIVER.
+	cases := []struct {
+		name  string
+		env   []string
+		goos  string
+		cairo bool
+	}{
+		{"has cairo", base, "linux", true},
+		{"windows", base, "windows", false},
+		{"kde", []string{"WAYLAND_DISPLAY=wayland-0", "DISPLAY=:0", "XDG_CURRENT_DESKTOP=KDE"}, "linux", false},
+		{"no display", []string{"WAYLAND_DISPLAY=wayland-0", "XDG_CURRENT_DESKTOP=GNOME"}, "linux", false},
+		{"explicit driver", append(slices.Clone(base), "SDL_VIDEO_DRIVER=wayland"), "linux", false},
+	}
+	for _, tc := range cases {
+		if got := gameEnv(tc.env, tc.goos, tc.cairo); slices.Contains(got, "SDL_VIDEO_DRIVER=x11") {
+			t.Errorf("%s: unexpected x11 fallback in %v", tc.name, got)
+		}
+	}
+}

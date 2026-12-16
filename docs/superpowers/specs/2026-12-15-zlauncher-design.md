@@ -225,7 +225,7 @@ Comando: `<java> <jvmArgs...> <mainClass> <gameArgs...>`
   Nota: os JVM args de 26.4 usam subcaminhos como `${natives_directory}/lwjgl`; a substituição é textual, então funciona naturalmente. Natives novos vêm dentro dos jars de classifier `natives-*` no classpath — o LWJGL extrai sozinho; **não** extrair nada manualmente.
 - Antes dos JVM args do perfil, adicionar `-Xms512m -Xmx<memoryMB>m` e depois os `extraJvmArgs` da instância.
 - Entradas de `gameArgs` cujo valor após substituição fica vazio **junto com sua flag** (ex.: `--clientId ""`) podem ser mantidas — o jogo aceita. Não tentar ser esperto.
-- Processo: `exec.Command`, `Dir = game_directory`. Windows: nada especial — `javaw.exe` não abre console. **Não** usar `HideWindow` (pode esconder a janela do jogo). stdout+stderr → arquivo de log da instância. Atualizar `lastPlayedAt`.
+- Processo: `exec.Command`, `Dir = game_directory`. Windows: nada especial — `javaw.exe` não abre console. **Não** usar `HideWindow` (pode esconder a janela do jogo). Linux: em GNOME Wayland com `DISPLAY` disponível e sem `libdecor-cairo.so` (e `SDL_VIDEO_DRIVER` não definido), definir `SDL_VIDEO_DRIVER=x11` para manter controles de janela (`libdecor-gtk` rejeita threads que não sejam a thread principal da JVM). stdout+stderr → arquivo de log da instância. Atualizar `lastPlayedAt`.
 
 **UUID offline** (compatível com Java `UUID.nameUUIDFromBytes`): `md5("OfflinePlayer:" + nome)`, depois `b[6] = b[6]&0x0f | 0x30`, `b[8] = b[8]&0x3f | 0x80`, formatar como UUID. Vetores de teste:
 - `Steve` → `5627dd98-e6be-3c21-b8a8-e92344183641`

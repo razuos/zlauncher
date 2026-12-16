@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"time"
 )
 
@@ -33,6 +35,7 @@ func Start(argv []string, gameDir, logPath string) (*Process, error) {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = gameDir
+	cmd.Env = gameEnv(os.Environ(), runtime.GOOS, hasLibdecorCairo())
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 
@@ -53,4 +56,48 @@ func Start(argv []string, gameDir, logPath string) (*Process, error) {
 		Done:      done,
 		StartedAt: startedAt,
 	}, nil
+}
+
+// libdecor-gtk rejects non-main threads (getpid() != gettid()), which JVM main always uses,
+// leaving GNOME Wayland without window controls unless libdecor-cairo is installed or SDL3 uses XWayland.
+func gameEnv(environ []string, goos string, hasCairoPlugin bool) []string {
+	if goos != "linux" || hasCairoPlugin {
+		return environ
+	}
+	var sdlDriver, wayland, display, desktop string
+	for _, kv := range environ {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "SDL_VIDEO_DRIVER":
+			sdlDriver = v
+		case "WAYLAND_DISPLAY":
+			wayland = v
+		case "DISPLAY":
+			display = v
+		case "XDG_CURRENT_DESKTOP":
+			desktop = v
+		}
+	}
+	if sdlDriver != "" || wayland == "" || display == "" || !strings.Contains(strings.ToUpper(desktop), "GNOME") {
+		return environ
+	}
+	out := make([]string, len(environ), len(environ)+1)
+	copy(out, environ)
+	return append(out, "SDL_VIDEO_DRIVER=x11")
+}
+
+func hasLibdecorCairo() bool {
+	for _, p := range []string{
+		"/usr/lib/x86_64-linux-gnu/libdecor/plugins-1/libdecor-cairo.so",
+		"/usr/lib64/libdecor/plugins-1/libdecor-cairo.so",
+		"/usr/lib/libdecor/plugins-1/libdecor-cairo.so",
+	} {
+		if _, err := os.Stat(p); err == nil {
+			return true
+		}
+	}
+	return false
 }

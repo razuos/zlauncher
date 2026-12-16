@@ -1,0 +1,28 @@
+name: renovate
+
+# Opens dependency update PRs. Nothing is automerged.
+# Secrets: RENOVATE_TOKEN (PAT for the Renovate bot with repository and issue
+# read/write access, plus user and organization read access) and GH_COM_TOKEN
+# (GitHub PAT with no scopes, used for GitHub datasource rate limits).
+on:
+  schedule:
+    - cron: "0 9 * * 1" # Mondays 06:00 America/Sao_Paulo
+  workflow_dispatch:
+
+jobs:
+  renovate:
+    runs-on: ubuntu-latest
+    container:
+      image: renovate/renovate:45
+    concurrency:
+      group: renovate
+      cancel-in-progress: false
+    steps:
+      - name: Run Renovate
+        env:
+          RENOVATE_PLATFORM: gitea
+          RENOVATE_ENDPOINT: https://gitea.razuos.com
+          RENOVATE_REPOSITORIES: ${{ gitea.repository }}
+          RENOVATE_TOKEN: ${{ secrets.RENOVATE_TOKEN }}
+          RENOVATE_GITHUB_COM_TOKEN: ${{ secrets.GH_COM_TOKEN }}
+        run: renovate

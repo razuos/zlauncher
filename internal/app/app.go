@@ -1,0 +1,663 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"zlauncher/internal/exportimport"
+	"zlauncher/internal/instance"
+	"zlauncher/internal/launch"
+	"zlauncher/internal/meta"
+	"zlauncher/internal/paths"
+)
+
+const (
+	defaultLauncherVersion = "0.1.0"
+
+	errInvalidPlayerName = "Nome inválido: use 3 a 16 letras, números ou _"
+	errAlreadyRunning    = "Esta instância já está aberta"
+	errOfflineNoCache    = "Sem conexão. Na primeira vez é preciso internet para baixar o jogo."
+)
+
+type Event struct {
+	Name string `json:"name"`
+	Data any    `json:"data"`
+}
+
+type PrepareProgressEvent struct {
+	ID    string       `json:"id"`
+	Phase launch.Phase `json:"phase"`
+	Done  int          `json:"done"`
+	Total int          `json:"total"`
+}
+
+type GameStartedEvent struct {
+	ID string `json:"id"`
+}
+
+type GameExitedEvent struct {
+	ID      string `json:"id"`
+	Code    int    `json:"code"`
+	Crashed bool   `json:"crashed"`
+}
+
+type ErrorEvent struct {
+	ID      string `json:"id"`
+	Message string `json:"message"`
+	Warning bool   `json:"warning,omitempty"`
+}
+
+type InstanceView struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	MinecraftVersion string   `json:"minecraftVersion"`
+	LoaderType       string   `json:"loaderType"`
+	LoaderVersion    string   `json:"loaderVersion"`
+	MemoryMB         int      `json:"memoryMB"`
+	ExtraJVMArgs     []string `json:"extraJvmArgs"`
+	Running          bool     `json:"running"`
+}
+
+type InstanceRequest struct {
+	Name             string   `json:"name"`
+	MinecraftVersion string   `json:"minecraftVersion"`
+	LoaderType       string   `json:"loaderType"`
+	LoaderVersion    string   `json:"loaderVersion"`
+	MemoryMB         int      `json:"memoryMB"`
+	ExtraJVMArgs     []string `json:"extraJvmArgs"`
+}
+
+type SystemInfo struct {
+	TotalRAMMB      int `json:"totalRAMMB"`
+	DefaultMemoryMB int `json:"defaultMemoryMB"`
+	MaxMemoryMB     int `json:"maxMemoryMB"`
+}
+
+type App struct {
+	root            string
+	store           *instance.Store
+	launcher        *launch.Launcher
+	launcherVersion string
+
+	mu           sync.Mutex
+	running      map[string]*launch.Process
+	preparing    map[string]context.CancelFunc
+	forceStopped map[string]bool
+
+	Emit func(Event)
+}
+
+func New(root string, emit func(Event)) (*App, error) {
+	if root == "" {
+		var err error
+		root, err = paths.Root()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &App{
+		root:            root,
+		store:           &instance.Store{Root: root},
+		launcher:        launch.NewLauncher(root),
+		launcherVersion: defaultLauncherVersion,
+		running:         make(map[string]*launch.Process),
+		preparing:       make(map[string]context.CancelFunc),
+		forceStopped:    make(map[string]bool),
+		Emit:            emit,
+	}, nil
+}
+
+func (a *App) emit(name string, data any) {
+	if a.Emit != nil {
+		a.Emit(Event{Name: name, Data: data})
+	}
+}
+
+func (a *App) GetSettings() (instance.Settings, error) {
+	s, err := instance.LoadSettings(a.root)
+	if err != nil {
+		return instance.Settings{}, err
+	}
+	return *s, nil
+}
+
+func (a *App) SetPlayerName(name string) error {
+	if !instance.ValidPlayerName(name) {
+		return errors.New(errInvalidPlayerName)
+	}
+	s, err := instance.LoadSettings(a.root)
+	if err != nil {
+		return err
+	}
+	s.PlayerName = name
+	return instance.SaveSettings(a.root, s)
+}
+
+func (a *App) ListInstances() ([]InstanceView, error) {
+	list, err := a.store.List()
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	views := make([]InstanceView, 0, len(list))
+	for _, in := range list {
+		views = append(views, a.toViewLocked(in))
+	}
+	return views, nil
+}
+
+func (a *App) EnsureFirstInstance(ctx context.Context) error {
+	list, err := a.store.List()
+	if err != nil {
+		return err
+	}
+	if len(list) > 0 {
+		return nil
+	}
+
+	m, err := a.launcher.Meta.Manifest(ctx)
+	if err != nil {
+		log.Printf("zlauncher: fetch manifest for first instance: %v", err)
+		return errors.New(friendlyError(err))
+	}
+	latest := m.Latest.Release
+	if latest == "" {
+		return errors.New("Não foi possível identificar a versão mais recente do Minecraft.")
+	}
+
+	mem := a.defaultMemoryMB()
+	_, err = a.store.Create(instance.Instance{
+		Name:             "Minecraft " + latest,
+		MinecraftVersion: latest,
+		Loader:           instance.Loader{Type: "vanilla"},
+		MemoryMB:         mem,
+		ExtraJVMArgs:     []string{},
+	})
+	return err
+}
+
+func (a *App) ListMinecraftVersions(ctx context.Context, loaderType string) ([]string, error) {
+	releases, err := a.launcher.Meta.Releases(ctx)
+	if err != nil {
+		log.Printf("zlauncher: list minecraft releases: %v", err)
+		return nil, errors.New(friendlyError(err))
+	}
+
+	switch loaderType {
+	case "", "vanilla":
+		ids := make([]string, len(releases))
+		for i, r := range releases {
+			ids[i] = r.ID
+		}
+		return ids, nil
+	case "fabric":
+		games, err := a.launcher.Meta.FabricGames(ctx)
+		if err != nil {
+			log.Printf("zlauncher: list fabric games: %v", err)
+			return nil, errors.New(friendlyError(err))
+		}
+		supported := make(map[string]struct{}, len(games))
+		for _, g := range games {
+			supported[g] = struct{}{}
+		}
+		ids := make([]string, 0, len(releases))
+		for _, r := range releases {
+			if _, ok := supported[r.ID]; ok {
+				ids = append(ids, r.ID)
+			}
+		}
+		return ids, nil
+	default:
+		return nil, fmt.Errorf("Loader não suportado: %s", loaderType)
+	}
+}
+
+func (a *App) ListLoaderVersions(ctx context.Context, mc string) ([]meta.LoaderVersion, error) {
+	loaders, err := a.launcher.Meta.Loaders(ctx, mc)
+	if err != nil {
+		log.Printf("zlauncher: list fabric loaders for %s: %v", mc, err)
+		return nil, errors.New(friendlyError(err))
+	}
+	return loaders, nil
+}
+
+func (a *App) CreateInstance(req InstanceRequest) (InstanceView, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		return InstanceView{}, errors.New("Informe um nome para a instância")
+	}
+	mcVer := strings.TrimSpace(req.MinecraftVersion)
+	if mcVer == "" {
+		return InstanceView{}, errors.New("Selecione uma versão do Minecraft")
+	}
+
+	loaderType := req.LoaderType
+	if loaderType == "" {
+		loaderType = "vanilla"
+	}
+	loaderVer := strings.TrimSpace(req.LoaderVersion)
+	switch loaderType {
+	case "vanilla":
+		loaderVer = ""
+	case "fabric":
+		if loaderVer == "" {
+			var err error
+			loaderVer, err = a.firstStableLoader(context.Background(), mcVer)
+			if err != nil {
+				log.Printf("zlauncher: resolve default fabric loader for %s: %v", mcVer, err)
+				return InstanceView{}, errors.New(friendlyError(err))
+			}
+		}
+	default:
+		return InstanceView{}, fmt.Errorf("Loader não suportado: %s", loaderType)
+	}
+
+	mem := req.MemoryMB
+	if mem <= 0 {
+		mem = a.defaultMemoryMB()
+	}
+	if maxMem := instance.MaxMemoryMB(instance.TotalRAMMB()); mem > maxMem {
+		mem = maxMem
+	}
+
+	extra := req.ExtraJVMArgs
+	if extra == nil {
+		extra = []string{}
+	}
+
+	created, err := a.store.Create(instance.Instance{
+		Name:             name,
+		MinecraftVersion: mcVer,
+		Loader:           instance.Loader{Type: loaderType, Version: loaderVer},
+		MemoryMB:         mem,
+		ExtraJVMArgs:     extra,
+	})
+	if err != nil {
+		return InstanceView{}, err
+	}
+	return a.toView(*created), nil
+}
+
+func (a *App) UpdateInstance(id string, req InstanceRequest) (InstanceView, error) {
+	in, err := a.store.Get(id)
+	if err != nil {
+		return InstanceView{}, errors.New("Instância não encontrada")
+	}
+
+	if name := strings.TrimSpace(req.Name); name != "" {
+		in.Name = name
+	}
+	if mcVer := strings.TrimSpace(req.MinecraftVersion); mcVer != "" {
+		in.MinecraftVersion = mcVer
+	}
+
+	loaderType := req.LoaderType
+	if loaderType == "" {
+		loaderType = in.Loader.Type
+	}
+	loaderVer := strings.TrimSpace(req.LoaderVersion)
+	switch loaderType {
+	case "vanilla":
+		in.Loader = instance.Loader{Type: "vanilla", Version: ""}
+	case "fabric":
+		if loaderVer == "" {
+			loaderVer, err = a.firstStableLoader(context.Background(), in.MinecraftVersion)
+			if err != nil {
+				log.Printf("zlauncher: resolve default fabric loader for %s: %v", in.MinecraftVersion, err)
+				return InstanceView{}, errors.New(friendlyError(err))
+			}
+		}
+		in.Loader = instance.Loader{Type: "fabric", Version: loaderVer}
+	default:
+		return InstanceView{}, fmt.Errorf("Loader não suportado: %s", loaderType)
+	}
+
+	if req.MemoryMB > 0 {
+		mem := req.MemoryMB
+		if maxMem := instance.MaxMemoryMB(instance.TotalRAMMB()); mem > maxMem {
+			mem = maxMem
+		}
+		in.MemoryMB = mem
+	}
+	if req.ExtraJVMArgs != nil {
+		in.ExtraJVMArgs = req.ExtraJVMArgs
+	}
+
+	if err := a.store.Save(in); err != nil {
+		return InstanceView{}, err
+	}
+	return a.toView(*in), nil
+}
+
+func (a *App) DuplicateInstance(id string) (InstanceView, error) {
+	dup, err := a.store.Duplicate(id, "")
+	if err != nil {
+		return InstanceView{}, err
+	}
+	return a.toView(*dup), nil
+}
+
+func (a *App) DeleteInstance(id string) error {
+	a.mu.Lock()
+	busy := a.running[id] != nil || a.preparing[id] != nil
+	a.mu.Unlock()
+	if busy {
+		return errors.New("Não é possível excluir uma instância enquanto ela está aberta")
+	}
+	return a.store.Delete(id)
+}
+
+func (a *App) ExportInstance(id, destZip string, opt exportimport.ExportOptions) error {
+	return exportimport.Export(a.store, id, opt, destZip, a.launcherVersion)
+}
+
+func (a *App) ImportInstance(zipPath string) (InstanceView, error) {
+	in, err := exportimport.Import(a.store, zipPath)
+	if err != nil {
+		return InstanceView{}, err
+	}
+	return a.toView(*in), nil
+}
+
+func (a *App) Play(id string) error {
+	settings, err := a.GetSettings()
+	if err != nil {
+		return err
+	}
+	if !instance.ValidPlayerName(settings.PlayerName) {
+		return errors.New(errInvalidPlayerName)
+	}
+
+	in, err := a.store.Get(id)
+	if err != nil {
+		return errors.New("Instância não encontrada")
+	}
+
+	a.mu.Lock()
+	if a.running[id] != nil || a.preparing[id] != nil {
+		a.mu.Unlock()
+		return errors.New(errAlreadyRunning)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	a.preparing[id] = cancel
+	a.mu.Unlock()
+
+	go a.runInstance(ctx, in, settings.PlayerName)
+	return nil
+}
+
+func (a *App) CancelPrepare(id string) {
+	a.mu.Lock()
+	cancel := a.preparing[id]
+	a.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (a *App) ForceStop(id string) error {
+	a.mu.Lock()
+	proc := a.running[id]
+	if proc == nil {
+		a.mu.Unlock()
+		return errors.New("Esta instância não está aberta")
+	}
+	a.forceStopped[id] = true
+	a.mu.Unlock()
+
+	if proc.Cmd != nil && proc.Cmd.Process != nil {
+		if err := proc.Cmd.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+			return err
+		}
+	}
+	return nil
+}
+
+func (a *App) InstanceDir(id string) string {
+	return a.store.Dir(id)
+}
+
+func (a *App) LogPath(id string) string {
+	return filepath.Join(a.store.Dir(id), "logs", "launcher-latest.log")
+}
+
+func (a *App) SystemInfo() SystemInfo {
+	total := instance.TotalRAMMB()
+	return SystemInfo{
+		TotalRAMMB:      total,
+		DefaultMemoryMB: instance.DefaultMemoryMB(total),
+		MaxMemoryMB:     instance.MaxMemoryMB(total),
+	}
+}
+
+func (a *App) runInstance(ctx context.Context, in *instance.Instance, playerName string) {
+	onProgress := func(p launch.PrepareProgress) {
+		a.emit("prepare:progress", PrepareProgressEvent{
+			ID:    in.ID,
+			Phase: p.Phase,
+			Done:  p.Done,
+			Total: p.Total,
+		})
+	}
+
+	spec := launch.Spec{
+		MCVersion:     in.MinecraftVersion,
+		LoaderType:    in.Loader.Type,
+		LoaderVersion: in.Loader.Version,
+	}
+
+	resolved, javaExe, err := a.launcher.Prepare(ctx, spec, onProgress)
+	if err != nil && in.Loader.Type == "fabric" && errors.Is(err, meta.ErrNotFound) {
+		newVer, fbErr := a.firstStableLoader(ctx, in.MinecraftVersion)
+		if fbErr != nil {
+			a.finishPrepare(in.ID)
+			a.reportError(in.ID, fbErr)
+			return
+		}
+		if newVer != in.Loader.Version {
+			in.Loader.Version = newVer
+			if saveErr := a.store.Save(in); saveErr != nil {
+				log.Printf("zlauncher: save fallback loader for %s: %v", in.ID, saveErr)
+			}
+			a.emit("error", ErrorEvent{
+				ID:      in.ID,
+				Message: fmt.Sprintf("Versão do loader indisponível; usando %s", newVer),
+				Warning: true,
+			})
+			spec.LoaderVersion = newVer
+			resolved, javaExe, err = a.launcher.Prepare(ctx, spec, onProgress)
+		}
+	}
+
+	if err != nil {
+		a.finishPrepare(in.ID)
+		if errors.Is(err, context.Canceled) {
+			return
+		}
+		a.reportError(in.ID, err)
+		return
+	}
+
+	nativesDir := filepath.Join(a.root, "natives", in.ID)
+	if err := os.RemoveAll(nativesDir); err != nil {
+		a.finishPrepare(in.ID)
+		a.reportError(in.ID, fmt.Errorf("clean natives: %w", err))
+		return
+	}
+	if err := os.MkdirAll(nativesDir, 0o755); err != nil {
+		a.finishPrepare(in.ID)
+		a.reportError(in.ID, fmt.Errorf("create natives dir: %w", err))
+		return
+	}
+
+	mem := in.MemoryMB
+	if mem <= 0 {
+		mem = a.defaultMemoryMB()
+	}
+	gameDir := a.store.GameDir(in.ID)
+	logPath := a.LogPath(in.ID)
+	argv := launch.BuildCommand(resolved, javaExe, launch.Opts{
+		Root:            a.root,
+		InstanceID:      in.ID,
+		GameDir:         gameDir,
+		PlayerName:      playerName,
+		MemoryMB:        mem,
+		ExtraJVMArgs:    in.ExtraJVMArgs,
+		LauncherVersion: a.launcherVersion,
+	})
+
+	if ctx.Err() != nil {
+		a.finishPrepare(in.ID)
+		return
+	}
+
+	proc, err := launch.Start(argv, gameDir, logPath)
+
+	a.mu.Lock()
+	if cancel, ok := a.preparing[in.ID]; ok {
+		cancel()
+		delete(a.preparing, in.ID)
+	}
+	if err != nil {
+		a.mu.Unlock()
+		a.reportError(in.ID, fmt.Errorf("start process: %w", err))
+		return
+	}
+	a.running[in.ID] = proc
+	delete(a.forceStopped, in.ID)
+	a.mu.Unlock()
+
+	now := time.Now().UTC()
+	in.LastPlayedAt = &now
+	if saveErr := a.store.Save(in); saveErr != nil {
+		log.Printf("zlauncher: update lastPlayedAt for %s: %v", in.ID, saveErr)
+	}
+
+	a.emit("game:started", GameStartedEvent{ID: in.ID})
+
+	waitErr := <-proc.Done
+	code := exitCode(waitErr)
+
+	a.mu.Lock()
+	delete(a.running, in.ID)
+	forced := a.forceStopped[in.ID]
+	delete(a.forceStopped, in.ID)
+	a.mu.Unlock()
+
+	a.emit("game:exited", GameExitedEvent{
+		ID:      in.ID,
+		Code:    code,
+		Crashed: code != 0 && !forced,
+	})
+}
+
+func (a *App) finishPrepare(id string) {
+	a.mu.Lock()
+	if cancel, ok := a.preparing[id]; ok {
+		cancel()
+		delete(a.preparing, id)
+	}
+	a.mu.Unlock()
+}
+
+func (a *App) reportError(id string, err error) {
+	log.Printf("zlauncher: instance %s error: %v", id, err)
+	a.appendInstanceLog(id, err)
+	a.emit("error", ErrorEvent{
+		ID:      id,
+		Message: friendlyError(err),
+	})
+}
+
+func (a *App) appendInstanceLog(id string, err error) {
+	logPath := a.LogPath(id)
+	if mkErr := os.MkdirAll(filepath.Dir(logPath), 0o755); mkErr != nil {
+		return
+	}
+	f, openErr := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if openErr != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = fmt.Fprintf(f, "[%s] error: %v\n", time.Now().UTC().Format(time.RFC3339), err)
+}
+
+func (a *App) firstStableLoader(ctx context.Context, mc string) (string, error) {
+	loaders, err := a.launcher.Meta.Loaders(ctx, mc)
+	if err != nil {
+		return "", err
+	}
+	for _, lv := range loaders {
+		if lv.Stable {
+			return lv.Version, nil
+		}
+	}
+	return "", fmt.Errorf("no stable fabric loader for %s: %w", mc, meta.ErrNotFound)
+}
+
+func (a *App) defaultMemoryMB() int {
+	if s, err := instance.LoadSettings(a.root); err == nil && s.DefaultMemoryMB > 0 {
+		return s.DefaultMemoryMB
+	}
+	return instance.DefaultMemoryMB(instance.TotalRAMMB())
+}
+
+func (a *App) toView(in instance.Instance) InstanceView {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.toViewLocked(in)
+}
+
+func (a *App) toViewLocked(in instance.Instance) InstanceView {
+	extra := in.ExtraJVMArgs
+	if extra == nil {
+		extra = []string{}
+	}
+	return InstanceView{
+		ID:               in.ID,
+		Name:             in.Name,
+		MinecraftVersion: in.MinecraftVersion,
+		LoaderType:       in.Loader.Type,
+		LoaderVersion:    in.Loader.Version,
+		MemoryMB:         in.MemoryMB,
+		ExtraJVMArgs:     extra,
+		Running:          a.running[in.ID] != nil,
+	}
+}
+
+func exitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if c := exitErr.ExitCode(); c != 0 {
+			return c
+		}
+	}
+	return 1
+}
+
+func friendlyError(err error) string {
+	var urlErr *url.Error
+	var netErr net.Error
+	if errors.As(err, &urlErr) || errors.As(err, &netErr) {
+		return errOfflineNoCache
+	}
+	if errors.Is(err, meta.ErrNotFound) {
+		return "Versão não encontrada."
+	}
+	return "Não foi possível iniciar o jogo. Veja o log para mais detalhes."
+}

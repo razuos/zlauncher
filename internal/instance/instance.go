@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"zlauncher/internal/paths"
 )
 
 type Loader struct {
@@ -106,7 +107,7 @@ func (s *Store) Get(id string) (*Instance, error) {
 }
 
 func (s *Store) Create(in Instance) (*Instance, error) {
-	id, err := s.newID(in.Name)
+	id, err := s.NewID(in.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -144,7 +145,7 @@ func (s *Store) Save(in *Instance) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeAtomic(filepath.Join(s.Dir(in.ID), "instance.json"), data)
+	return paths.WriteAtomic(filepath.Join(s.Dir(in.ID), "instance.json"), data)
 }
 
 func (s *Store) Duplicate(id, newName string) (*Instance, error) {
@@ -155,7 +156,7 @@ func (s *Store) Duplicate(id, newName string) (*Instance, error) {
 	if newName == "" {
 		newName = s.UniqueName(src.Name)
 	}
-	newID, err := s.newID(newName)
+	newID, err := s.NewID(newName)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +216,7 @@ func (s *Store) UniqueName(name string) string {
 	}
 }
 
-func (s *Store) newID(name string) (string, error) {
+func (s *Store) NewID(name string) (string, error) {
 	base := Slug(name)
 	for range 16 {
 		var buf [2]byte
@@ -264,53 +265,4 @@ func copyInstanceDir(srcDir, dstDir string) error {
 	})
 }
 
-func copyFile(src, dst string) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return err
-	}
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-
-	info, err := in.Stat()
-	if err != nil {
-		return err
-	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
-}
-
-func writeAtomic(dest string, data []byte) error {
-	dir := filepath.Dir(dest)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, dest); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return nil
-}
+func copyFile(src, dst string) error { return paths.CopyFile(src, dst) }

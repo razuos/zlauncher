@@ -165,9 +165,6 @@
     if (!selectedInstance) return;
     const id = selectedInstance.id;
     await AppService.CancelPrepare(id);
-    const next = { ...preparing };
-    delete next[id];
-    preparing = next;
   }
 
   async function handleImport() {
@@ -259,6 +256,14 @@
       preparing = { ...preparing, [p.id]: p };
     });
 
+    const offCancelled = Events.On("prepare:cancelled", (ev: { data?: { id?: string } }) => {
+      const id = ev.data?.id;
+      if (!id) return;
+      const next = { ...preparing };
+      delete next[id];
+      preparing = next;
+    });
+
     const offStarted = Events.On(AppEvents.GameStarted, (ev: { data?: GameStartedEvent }) => {
       const data = ev.data;
       if (!data?.id) return;
@@ -321,6 +326,7 @@
 
     return () => {
       offProgress();
+      offCancelled();
       offStarted();
       offExited();
       offError();

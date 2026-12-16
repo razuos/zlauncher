@@ -36,6 +36,7 @@ var (
 
 type Item struct {
 	URL, Dest, SHA1 string
+	Size            int64
 }
 
 type Progress struct {
@@ -115,7 +116,7 @@ func (d *Downloader) Run(ctx context.Context, items []Item, onProgress func(Prog
 }
 
 func fetchWithRetry(ctx context.Context, client *http.Client, item Item, backoff []time.Duration) error {
-	if isValid(item.Dest, item.SHA1) {
+	if isValid(item.Dest, item.SHA1, item.Size) {
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(item.Dest), 0o755); err != nil {
@@ -203,10 +204,13 @@ func fetchOnce(ctx context.Context, client *http.Client, item Item) error {
 	return nil
 }
 
-func isValid(dest, wantSHA1 string) bool {
+func isValid(dest, wantSHA1 string, wantSize int64) bool {
 	info, err := os.Stat(dest)
 	if err != nil || info.IsDir() {
 		return false
+	}
+	if wantSize > 0 && info.Size() == wantSize {
+		return true
 	}
 	if wantSHA1 == "" {
 		return info.Size() > 0

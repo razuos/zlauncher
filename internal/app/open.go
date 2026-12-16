@@ -8,14 +8,10 @@ import (
 	"runtime"
 )
 
-var openWithOS = func(target string, isDir bool) error {
+var openWithOS = func(target string) error {
 	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" {
-		if isDir {
-			cmd = exec.Command("explorer", target)
-		} else {
-			cmd = exec.Command("cmd", "/c", "start", "", target)
-		}
+		cmd = exec.Command("explorer", target)
 	} else {
 		cmd = exec.Command("xdg-open", target)
 	}
@@ -35,7 +31,7 @@ func (a *App) OpenInstanceDir(id string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	return openWithOS(dir, true)
+	return openWithOS(dir)
 }
 
 // OpenLog opens the instance's latest launcher log in the system's default viewer.
@@ -58,5 +54,5 @@ func (a *App) OpenLog(id string) error {
 	} else if err != nil {
 		return err
 	}
-	return openWithOS(logPath, false)
+	return openWithOS(logPath)
 }

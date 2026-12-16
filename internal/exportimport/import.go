@@ -2,8 +2,6 @@ package exportimport
 
 import (
 	"archive/zip"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -133,7 +131,7 @@ func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 	}
 
 	in.Name = s.UniqueName(in.Name)
-	id, err := newInstanceID(s, in.Name)
+	id, err := s.NewID(in.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -252,19 +250,4 @@ func isWithinDir(base, target string) bool {
 		return false
 	}
 	return true
-}
-
-func newInstanceID(s *instance.Store, name string) (string, error) {
-	base := instance.Slug(name)
-	for range 16 {
-		var buf [2]byte
-		if _, err := rand.Read(buf[:]); err != nil {
-			return "", err
-		}
-		id := base + "-" + hex.EncodeToString(buf[:])
-		if _, err := os.Stat(s.Dir(id)); errors.Is(err, os.ErrNotExist) {
-			return id, nil
-		}
-	}
-	return "", errors.New("não foi possível gerar um identificador único para a instância")
 }

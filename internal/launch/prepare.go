@@ -47,12 +47,14 @@ type Launcher struct {
 func NewLauncher(root string) *Launcher {
 	metaDir := filepath.Join(root, "meta")
 	dl := &download.Downloader{}
+	metaClient := meta.NewClient(metaDir)
 	return &Launcher{
 		Root: root,
-		Meta: meta.NewClient(metaDir),
+		Meta: metaClient,
 		DL:   dl,
 		Java: &javart.Installer{
 			DL:          dl,
+			Meta:        metaClient,
 			RuntimesDir: filepath.Join(root, "runtimes"),
 			CacheDir:    metaDir,
 		},
@@ -121,6 +123,7 @@ func (l *Launcher) Prepare(ctx context.Context, s Spec, onProgress func(PrepareP
 			URL:  lib.URL,
 			Dest: filepath.Join(l.Root, "libraries", filepath.FromSlash(lib.Path)),
 			SHA1: lib.SHA1,
+			Size: lib.Size,
 		}
 	}
 	if err := l.DL.Run(ctx, libItems, func(p download.Progress) {
@@ -134,6 +137,7 @@ func (l *Launcher) Prepare(ctx context.Context, s Spec, onProgress func(PrepareP
 		URL:  resolved.Client.URL,
 		Dest: filepath.Join(l.Root, "versions", resolved.MCVersion, resolved.MCVersion+".jar"),
 		SHA1: resolved.Client.SHA1,
+		Size: resolved.Client.Size,
 	}
 	if err := l.DL.Run(ctx, []download.Item{clientItem}, func(p download.Progress) {
 		emit(PhaseClient, p)
@@ -179,6 +183,7 @@ func (l *Launcher) Prepare(ctx context.Context, s Spec, onProgress func(PrepareP
 			URL:  assetsBase + "/" + prefix + "/" + obj.Hash,
 			Dest: filepath.Join(l.Root, "assets", "objects", prefix, obj.Hash),
 			SHA1: obj.Hash,
+			Size: obj.Size,
 		})
 	}
 	if err := l.DL.Run(ctx, assetItems, func(p download.Progress) {

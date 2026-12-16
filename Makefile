@@ -37,10 +37,12 @@ windows: frontend
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
 
 release-linux: frontend
+	mkdir -p build
 	go build -tags gtk3,production -ldflags "-s -w" -o build/zlauncher ./cmd/zlauncher
 	tar -C build -czf build/zlauncher-linux-amd64.tar.gz zlauncher
 
 release-windows: frontend
+	mkdir -p build
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags production -ldflags "-s -w -H windowsgui" -o build/zlauncher.exe ./cmd/zlauncher
 
 release: release-linux release-windows

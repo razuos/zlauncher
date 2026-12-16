@@ -2,21 +2,19 @@ package javart
 
 import (
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"net/http"
-	"net/url"
 	"os"
-	"path"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	"zlauncher/internal/download"
+	"zlauncher/internal/meta"
+	"zlauncher/internal/paths"
 )
 
 const defaultIndexURL = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json"
@@ -25,6 +23,7 @@ var defaultHTTPClient = &http.Client{Timeout: 30 * time.Second}
 
 type Installer struct {
 	HTTP        *http.Client
+	Meta        *meta.Client
 	DL          *download.Downloader
 	RuntimesDir string // <root>/runtimes
 	CacheDir    string // <root>/meta (cache do all.json)
@@ -75,8 +74,17 @@ func (i *Installer) Ensure(ctx context.Context, component string, onProgress fun
 	installedVer := readInstalledVersion(versionPath)
 	exeExists := fileExists(exePath)
 
-	indexData, err := i.fetchMutable(ctx, i.indexURL())
+	fetchCtx := ctx
+	var cancel context.CancelFunc
+	if installedVer != "" && exeExists {
+		fetchCtx, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+	}
+	indexData, err := i.metadataClient().FetchMutable(fetchCtx, i.indexURL())
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) && installedVer != "" && exeExists {
+			return exePath, nil
+		}
 		if installedVer != "" && exeExists {
 			return exePath, nil
 		}
@@ -105,7 +113,7 @@ func (i *Installer) Ensure(ctx context.Context, component string, onProgress fun
 		}
 	}
 
-	manifestData, err := i.fetchImmutable(ctx, entry.Manifest.URL, entry.Manifest.SHA1)
+	manifestData, err := i.metadataClient().FetchImmutable(ctx, entry.Manifest.URL, entry.Manifest.SHA1)
 	if err != nil {
 		return "", fmt.Errorf("fetch java runtime manifest: %w", err)
 	}
@@ -148,11 +156,15 @@ func (i *Installer) Ensure(ctx context.Context, component string, onProgress fun
 				URL:  f.Downloads.Raw.URL,
 				Dest: dest,
 				SHA1: f.Downloads.Raw.SHA1,
+				Size: f.Downloads.Raw.Size,
 			})
 			if f.Executable && runtime.GOOS != "windows" {
 				execPaths = append(execPaths, dest)
 			}
 		case "link":
+			if err := validateLinkTarget(runtimeDir, dest, f.Target); err != nil {
+				return "", err
+			}
 			links = append(links, linkEntry{dest: dest, target: f.Target})
 		}
 	}
@@ -184,7 +196,7 @@ func (i *Installer) Ensure(ctx context.Context, component string, onProgress fun
 		}
 	}
 
-	if err := writeAtomic(versionPath, []byte(entry.Version.Name)); err != nil {
+	if err := paths.WriteAtomic(versionPath, []byte(entry.Version.Name)); err != nil {
 		return "", err
 	}
 
@@ -196,6 +208,13 @@ func (i *Installer) httpClient() *http.Client {
 		return i.HTTP
 	}
 	return defaultHTTPClient
+}
+
+func (i *Installer) metadataClient() *meta.Client {
+	if i.Meta != nil {
+		return i.Meta
+	}
+	return &meta.Client{HTTP: i.httpClient(), CacheDir: i.CacheDir}
 }
 
 func (i *Installer) downloader() *download.Downloader {
@@ -222,91 +241,6 @@ func (i *Installer) platform() string {
 	return "linux"
 }
 
-func (i *Installer) fetchMutable(ctx context.Context, rawURL string) ([]byte, error) {
-	data, err := i.httpGet(ctx, rawURL)
-	if err == nil {
-		if i.CacheDir != "" {
-			if p, pErr := i.cachePath(rawURL); pErr == nil {
-				if wErr := writeAtomic(p, data); wErr != nil {
-					return nil, wErr
-				}
-			}
-		}
-		return data, nil
-	}
-	if i.CacheDir != "" {
-		if p, pErr := i.cachePath(rawURL); pErr == nil {
-			if cached, rErr := os.ReadFile(p); rErr == nil {
-				return cached, nil
-			}
-		}
-	}
-	return nil, err
-}
-
-func (i *Installer) fetchImmutable(ctx context.Context, rawURL, expectedSHA1 string) ([]byte, error) {
-	var p string
-	if i.CacheDir != "" {
-		var err error
-		p, err = i.cachePath(rawURL)
-		if err != nil {
-			return nil, err
-		}
-		if cached, err := os.ReadFile(p); err == nil {
-			if expectedSHA1 == "" || sha1Match(cached, expectedSHA1) {
-				return cached, nil
-			}
-		}
-	}
-
-	data, err := i.httpGet(ctx, rawURL)
-	if err != nil {
-		return nil, err
-	}
-	if expectedSHA1 != "" && !sha1Match(data, expectedSHA1) {
-		return nil, fmt.Errorf("%s: sha1 mismatch", rawURL)
-	}
-	if p != "" {
-		if err := writeAtomic(p, data); err != nil {
-			return nil, err
-		}
-	}
-	return data, nil
-}
-
-func (i *Installer) httpGet(ctx context.Context, rawURL string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := i.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: HTTP %d", rawURL, resp.StatusCode)
-	}
-	return io.ReadAll(resp.Body)
-}
-
-func (i *Installer) cachePath(rawURL string) (string, error) {
-	u, err := url.Parse(rawURL)
-	if err != nil {
-		return "", err
-	}
-	host := strings.ReplaceAll(u.Host, ":", "_")
-	cleanPath := strings.TrimPrefix(path.Clean("/"+u.Path), "/")
-	if cleanPath == "" {
-		cleanPath = "index"
-	}
-	if !strings.HasSuffix(cleanPath, ".json") {
-		cleanPath += ".json"
-	}
-	return filepath.Join(i.CacheDir, host, filepath.FromSlash(cleanPath)), nil
-}
-
 func readInstalledVersion(path string) string {
 	b, err := os.ReadFile(path)
 	if err != nil {
@@ -318,11 +252,6 @@ func readInstalledVersion(path string) string {
 func fileExists(p string) bool {
 	info, err := os.Stat(p)
 	return err == nil && !info.IsDir()
-}
-
-func sha1Match(data []byte, expected string) bool {
-	sum := sha1.Sum(data)
-	return strings.EqualFold(hex.EncodeToString(sum[:]), expected)
 }
 
 func safeJoin(base, rel string) (string, error) {
@@ -337,46 +266,16 @@ func safeJoin(base, rel string) (string, error) {
 	return dest, nil
 }
 
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
+func copyFile(src, dst string) error { return paths.CopyFile(src, dst) }
 
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-	if err != nil {
-		return err
+func validateLinkTarget(runtimeDir, dest, target string) error {
+	if target == "" || filepath.IsAbs(target) || filepath.IsAbs(filepath.FromSlash(target)) || filepath.VolumeName(target) != "" {
+		return fmt.Errorf("invalid runtime link target %q", target)
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
-}
-
-func writeAtomic(dest string, data []byte) error {
-	dir := filepath.Dir(dest)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, dest); err != nil {
-		os.Remove(tmpName)
-		return err
+	resolved := filepath.Clean(filepath.Join(filepath.Dir(dest), filepath.FromSlash(target)))
+	rel, err := filepath.Rel(runtimeDir, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("invalid runtime link target %q", target)
 	}
 	return nil
 }

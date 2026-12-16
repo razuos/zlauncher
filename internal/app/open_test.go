@@ -23,27 +23,25 @@ func TestOpenInstanceDirAndLog(t *testing.T) {
 	}
 
 	var gotTarget string
-	var gotIsDir bool
 	orig := openWithOS
 	t.Cleanup(func() { openWithOS = orig })
-	openWithOS = func(target string, isDir bool) error {
+	openWithOS = func(target string) error {
 		gotTarget = target
-		gotIsDir = isDir
 		return nil
 	}
 
 	if err := a.OpenInstanceDir(in.ID); err != nil {
 		t.Fatalf("OpenInstanceDir: %v", err)
 	}
-	if gotTarget != a.InstanceDir(in.ID) || !gotIsDir {
-		t.Fatalf("OpenInstanceDir called with (%q, %v), want (%q, true)", gotTarget, gotIsDir, a.InstanceDir(in.ID))
+	if gotTarget != a.InstanceDir(in.ID) {
+		t.Fatalf("OpenInstanceDir called with %q, want %q", gotTarget, a.InstanceDir(in.ID))
 	}
 
 	if err := a.OpenLog(in.ID); err != nil {
 		t.Fatalf("OpenLog: %v", err)
 	}
-	if gotTarget != a.LogPath(in.ID) || gotIsDir {
-		t.Fatalf("OpenLog called with (%q, %v), want (%q, false)", gotTarget, gotIsDir, a.LogPath(in.ID))
+	if gotTarget != a.LogPath(in.ID) {
+		t.Fatalf("OpenLog called with %q, want %q", gotTarget, a.LogPath(in.ID))
 	}
 	if _, err := os.Stat(a.LogPath(in.ID)); err != nil {
 		t.Fatalf("expected log file to be created: %v", err)

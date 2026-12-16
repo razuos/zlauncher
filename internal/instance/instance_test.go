@@ -315,12 +315,11 @@ func TestMaxMemoryAndSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSettings missing: %v", err)
 	}
-	if s.PlayerName != "" || s.DefaultMemoryMB < 2048 {
+	if s.PlayerName != "" {
 		t.Errorf("default settings unexpected: %+v", s)
 	}
 
 	s.PlayerName = "Steve"
-	s.DefaultMemoryMB = 4096
 	if err := SaveSettings(root, s); err != nil {
 		t.Fatalf("SaveSettings: %v", err)
 	}
@@ -328,7 +327,7 @@ func TestMaxMemoryAndSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSettings saved: %v", err)
 	}
-	if s2.PlayerName != "Steve" || s2.DefaultMemoryMB != 4096 {
+	if s2.PlayerName != "Steve" {
 		t.Errorf("settings round-trip mismatch: %+v", s2)
 	}
 }

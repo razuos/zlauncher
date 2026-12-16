@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"zlauncher/internal/paths"
 )
 
 const (
@@ -243,21 +245,25 @@ func (c *Client) LoaderProfile(ctx context.Context, mc, loader string) (*Version
 func (c *Client) fetchMutable(ctx context.Context, rawURL string) ([]byte, error) {
 	data, err := c.httpGet(ctx, rawURL)
 	if err == nil {
-		if c.CacheDir != "" {
-			if p, pErr := c.cachePath(rawURL); pErr == nil {
-				if wErr := writeAtomic(p, data); wErr != nil {
-					return nil, wErr
+		if !json.Valid(data) {
+			err = fmt.Errorf("%s: invalid JSON response", rawURL)
+		} else {
+			if c.CacheDir != "" {
+				if p, pErr := c.cachePath(rawURL); pErr == nil {
+					if wErr := paths.WriteAtomic(p, data); wErr != nil {
+						return nil, wErr
+					}
 				}
 			}
+			return data, nil
 		}
-		return data, nil
 	}
 	if errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
 	if c.CacheDir != "" {
 		if p, pErr := c.cachePath(rawURL); pErr == nil {
-			if cached, rErr := os.ReadFile(p); rErr == nil {
+			if cached, rErr := os.ReadFile(p); rErr == nil && json.Valid(cached) {
 				return cached, nil
 			}
 		}
@@ -288,11 +294,21 @@ func (c *Client) fetchImmutable(ctx context.Context, rawURL, expectedSHA1 string
 		return nil, fmt.Errorf("%s: sha1 mismatch", rawURL)
 	}
 	if p != "" {
-		if err := writeAtomic(p, data); err != nil {
+		if err := paths.WriteAtomic(p, data); err != nil {
 			return nil, err
 		}
 	}
 	return data, nil
+}
+
+// FetchMutable retrieves a mutable metadata resource, using and updating the local cache.
+func (c *Client) FetchMutable(ctx context.Context, rawURL string) ([]byte, error) {
+	return c.fetchMutable(ctx, rawURL)
+}
+
+// FetchImmutable retrieves a resource and validates it against its expected SHA-1.
+func (c *Client) FetchImmutable(ctx context.Context, rawURL, expectedSHA1 string) ([]byte, error) {
+	return c.fetchImmutable(ctx, rawURL, expectedSHA1)
 }
 
 func (c *Client) httpGet(ctx context.Context, rawURL string) ([]byte, error) {
@@ -334,30 +350,4 @@ func (c *Client) cachePath(rawURL string) (string, error) {
 func sha1Match(data []byte, expected string) bool {
 	sum := sha1.Sum(data)
 	return strings.EqualFold(hex.EncodeToString(sum[:]), expected)
-}
-
-func writeAtomic(dest string, data []byte) error {
-	dir := filepath.Dir(dest)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		os.Remove(tmpName)
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	if err := os.Rename(tmpName, dest); err != nil {
-		os.Remove(tmpName)
-		return err
-	}
-	return nil
 }

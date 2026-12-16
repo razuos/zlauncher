@@ -335,7 +335,14 @@ func (a *App) UpdateInstance(id string, req InstanceRequest) (InstanceView, erro
 		in.ExtraJVMArgs = req.ExtraJVMArgs
 	}
 
-	if err := a.store.Save(in); err != nil {
+	a.mu.Lock()
+	latest, err := a.store.Get(id)
+	if err == nil {
+		in.LastPlayedAt = latest.LastPlayedAt
+		err = a.store.Save(in)
+	}
+	a.mu.Unlock()
+	if err != nil {
 		return InstanceView{}, err
 	}
 	return a.toView(*in), nil
@@ -356,7 +363,10 @@ func (a *App) DeleteInstance(id string) error {
 	if busy {
 		return errors.New("Não é possível excluir uma instância enquanto ela está aberta")
 	}
-	return a.store.Delete(id)
+	if err := a.store.Delete(id); err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(a.root, "natives", id))
 }
 
 func (a *App) ExportInstance(id, destZip string, opt exportimport.ExportOptions) error {
@@ -407,6 +417,10 @@ func (a *App) CancelPrepare(id string) {
 	}
 }
 
+type PrepareCancelledEvent struct {
+	ID string `json:"id"`
+}
+
 func (a *App) ForceStop(id string) error {
 	a.mu.Lock()
 	proc := a.running[id]
@@ -443,6 +457,10 @@ func (a *App) SystemInfo() SystemInfo {
 }
 
 func (a *App) runInstance(ctx context.Context, in *instance.Instance, playerName string) {
+	finishCancelled := func() {
+		a.finishPrepare(in.ID)
+		a.emit("prepare:cancelled", PrepareCancelledEvent{ID: in.ID})
+	}
 	onProgress := func(p launch.PrepareProgress) {
 		a.emit("prepare:progress", PrepareProgressEvent{
 			ID:    in.ID,
@@ -462,13 +480,23 @@ func (a *App) runInstance(ctx context.Context, in *instance.Instance, playerName
 	if err != nil && in.Loader.Type == "fabric" && errors.Is(err, meta.ErrNotFound) {
 		newVer, fbErr := a.firstStableLoader(ctx, in.MinecraftVersion)
 		if fbErr != nil {
+			if errors.Is(fbErr, context.Canceled) {
+				finishCancelled()
+				return
+			}
 			a.finishPrepare(in.ID)
 			a.reportError(in.ID, fbErr)
 			return
 		}
 		if newVer != in.Loader.Version {
-			in.Loader.Version = newVer
-			if saveErr := a.store.Save(in); saveErr != nil {
+			a.mu.Lock()
+			latest, saveErr := a.store.Get(in.ID)
+			if saveErr == nil {
+				latest.Loader.Version = newVer
+				saveErr = a.store.Save(latest)
+			}
+			a.mu.Unlock()
+			if saveErr != nil {
 				log.Printf("zlauncher: save fallback loader for %s: %v", in.ID, saveErr)
 			}
 			a.emit("error", ErrorEvent{
@@ -482,10 +510,11 @@ func (a *App) runInstance(ctx context.Context, in *instance.Instance, playerName
 	}
 
 	if err != nil {
-		a.finishPrepare(in.ID)
 		if errors.Is(err, context.Canceled) {
+			finishCancelled()
 			return
 		}
+		a.finishPrepare(in.ID)
 		a.reportError(in.ID, err)
 		return
 	}
@@ -519,7 +548,7 @@ func (a *App) runInstance(ctx context.Context, in *instance.Instance, playerName
 	})
 
 	if ctx.Err() != nil {
-		a.finishPrepare(in.ID)
+		finishCancelled()
 		return
 	}
 
@@ -539,11 +568,17 @@ func (a *App) runInstance(ctx context.Context, in *instance.Instance, playerName
 	delete(a.forceStopped, in.ID)
 	a.mu.Unlock()
 
-	now := time.Now().UTC()
-	in.LastPlayedAt = &now
-	if saveErr := a.store.Save(in); saveErr != nil {
-		log.Printf("zlauncher: update lastPlayedAt for %s: %v", in.ID, saveErr)
+	a.mu.Lock()
+	latest, getErr := a.store.Get(in.ID)
+	if getErr == nil {
+		now := time.Now().UTC()
+		latest.LastPlayedAt = &now
+		getErr = a.store.Save(latest)
 	}
+	if getErr != nil {
+		log.Printf("zlauncher: update lastPlayedAt for %s: %v", in.ID, getErr)
+	}
+	a.mu.Unlock()
 
 	a.emit("game:started", GameStartedEvent{ID: in.ID})
 
@@ -608,9 +643,6 @@ func (a *App) firstStableLoader(ctx context.Context, mc string) (string, error) 
 }
 
 func (a *App) defaultMemoryMB() int {
-	if s, err := instance.LoadSettings(a.root); err == nil && s.DefaultMemoryMB > 0 {
-		return s.DefaultMemoryMB
-	}
 	return instance.DefaultMemoryMB(instance.TotalRAMMB())
 }
 

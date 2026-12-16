@@ -5,29 +5,25 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+
+	"zlauncher/internal/paths"
 )
 
 type Settings struct {
-	PlayerName      string `json:"playerName"`
-	DefaultMemoryMB int    `json:"defaultMemoryMB"`
+	PlayerName string `json:"playerName"`
 }
 
 func LoadSettings(root string) (*Settings, error) {
 	data, err := os.ReadFile(filepath.Join(root, "settings.json"))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return &Settings{
-				DefaultMemoryMB: DefaultMemoryMB(TotalRAMMB()),
-			}, nil
+			return &Settings{}, nil
 		}
 		return nil, err
 	}
 	var s Settings
 	if err := json.Unmarshal(data, &s); err != nil {
 		return nil, err
-	}
-	if s.DefaultMemoryMB <= 0 {
-		s.DefaultMemoryMB = DefaultMemoryMB(TotalRAMMB())
 	}
 	return &s, nil
 }
@@ -38,7 +34,7 @@ func SaveSettings(root string, s *Settings) error {
 		return err
 	}
 	data = append(data, '\n')
-	return writeAtomic(filepath.Join(root, "settings.json"), data)
+	return paths.WriteAtomic(filepath.Join(root, "settings.json"), data)
 }
 
 func ValidPlayerName(n string) bool {
@@ -65,9 +61,12 @@ func DefaultMemoryMB(totalMB int) int {
 }
 
 func MaxMemoryMB(totalMB int) int {
+	if totalMB <= 0 {
+		return 8192
+	}
 	m := totalMB - 2048
 	if m < 2048 {
 		return 2048
 	}
-	return m
+	return (m / 512) * 512
 }

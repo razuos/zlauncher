@@ -9,6 +9,9 @@ else
   GO_PROD_TAGS := -tags production
 endif
 
+# Windows resource versions must be numeric: drop the leading "v" from the latest tag.
+VERSION ?= $(patsubst v%,%,$(shell git describe --tags --abbrev=0 2>/dev/null || echo 0.0.0))
+
 check: frontend fmt vet test windows
 
 frontend:
@@ -43,6 +46,10 @@ release-linux: frontend
 
 release-windows: frontend
 	mkdir -p build
+	cd cmd/zlauncher && go run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64 --manifest none \
+		--product-name zlauncher --file-description zlauncher --original-filename zlauncher.exe \
+		--copyright "Copyright (c) 2026 Rafael Souza" \
+		--product-version $(VERSION) --file-version $(VERSION)
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags production -ldflags "-s -w -H windowsgui" -o build/zlauncher.exe ./cmd/zlauncher
 
 release: release-linux release-windows

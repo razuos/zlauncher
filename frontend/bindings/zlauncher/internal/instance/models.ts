@@ -7,6 +7,7 @@ import { Create as $Create } from "@wailsio/runtime";
 
 export class Settings {
     "playerName": string;
+    "locale"?: string;
 
     /** Creates a new Settings instance. */
     constructor($$source: Partial<Settings> = {}) {

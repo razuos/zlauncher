@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/paths"
 )
 
@@ -41,7 +42,7 @@ func (c *Cache) Get(sha1 string) (Info, bool) {
 // Put writes the Info for sha1 atomically.
 func (c *Cache) Put(sha1 string, in Info) error {
 	if !validSHA1(sha1) {
-		return errors.New("sha1 inválido")
+		return errors.New(i18n.T("sha1 inválido"))
 	}
 	data, err := json.Marshal(in)
 	if err != nil {

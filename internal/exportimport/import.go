@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/instance"
 )
 
@@ -28,12 +29,12 @@ type zipEntry struct {
 func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 	zr, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return nil, fmt.Errorf("não foi possível abrir o arquivo zip: %w", err)
+		return nil, fmt.Errorf(i18n.T("não foi possível abrir o arquivo zip: %w"), err)
 	}
 	defer zr.Close()
 
 	if len(zr.File) > MaxEntries {
-		return nil, errors.New("arquivo inválido: contém arquivos demais")
+		return nil, errors.New(i18n.T("arquivo inválido: contém arquivos demais"))
 	}
 
 	var manifestFile *zip.File
@@ -50,7 +51,7 @@ func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 		}
 		if clean == "zlauncher-instance.json" {
 			if f.FileInfo().IsDir() || manifestFile != nil {
-				return nil, errors.New("arquivo inválido: zlauncher-instance.json inválido")
+				return nil, errors.New(i18n.T("arquivo inválido: zlauncher-instance.json inválido"))
 			}
 			manifestFile = f
 			continue
@@ -59,7 +60,7 @@ func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 	}
 
 	if manifestFile == nil {
-		return nil, errors.New("arquivo inválido: falta zlauncher-instance.json")
+		return nil, errors.New(i18n.T("arquivo inválido: falta zlauncher-instance.json"))
 	}
 
 	in, err := readManifest(manifestFile)
@@ -68,16 +69,16 @@ func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 	}
 
 	if in.FormatVersion != 1 {
-		return nil, fmt.Errorf("versão de formato não suportada: %d", in.FormatVersion)
+		return nil, fmt.Errorf(i18n.T("versão de formato não suportada: %d"), in.FormatVersion)
 	}
 	if in.Loader.Type != "vanilla" && in.Loader.Type != "fabric" {
-		return nil, fmt.Errorf("loader não suportado: %s", in.Loader.Type)
+		return nil, fmt.Errorf(i18n.T("loader não suportado: %s"), in.Loader.Type)
 	}
 	if strings.TrimSpace(in.MinecraftVersion) == "" {
-		return nil, errors.New("arquivo inválido: versão do Minecraft ausente")
+		return nil, errors.New(i18n.T("arquivo inválido: versão do Minecraft ausente"))
 	}
 	if strings.TrimSpace(in.Name) == "" {
-		in.Name = "Instância importada"
+		in.Name = i18n.T("Instância importada")
 	}
 	if in.ExtraJVMArgs == nil {
 		in.ExtraJVMArgs = []string{}
@@ -112,7 +113,7 @@ func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 	for _, e := range entries {
 		dest := filepath.Join(tmpDir, filepath.FromSlash(e.clean))
 		if !isWithinDir(tmpDir, dest) {
-			return nil, errors.New("arquivo inválido: caminho fora do diretório destino")
+			return nil, errors.New(i18n.T("arquivo inválido: caminho fora do diretório destino"))
 		}
 		if e.file.FileInfo().IsDir() {
 			if err := os.MkdirAll(dest, 0o755); err != nil {
@@ -155,33 +156,33 @@ func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 
 func validateEntryName(name string) (string, error) {
 	if name == "" {
-		return "", errors.New("arquivo inválido: nome de entrada vazio")
+		return "", errors.New(i18n.T("arquivo inválido: nome de entrada vazio"))
 	}
 	if strings.Contains(name, `\`) {
-		return "", errors.New("arquivo inválido: separador de caminho inválido")
+		return "", errors.New(i18n.T("arquivo inválido: separador de caminho inválido"))
 	}
 	if strings.HasPrefix(name, "/") {
-		return "", errors.New("arquivo inválido: caminho absoluto não é permitido")
+		return "", errors.New(i18n.T("arquivo inválido: caminho absoluto não é permitido"))
 	}
 	if len(name) >= 2 && name[1] == ':' && ((name[0] >= 'a' && name[0] <= 'z') || (name[0] >= 'A' && name[0] <= 'Z')) {
-		return "", errors.New("arquivo inválido: caminho absoluto não é permitido")
+		return "", errors.New(i18n.T("arquivo inválido: caminho absoluto não é permitido"))
 	}
 	for _, seg := range strings.Split(name, "/") {
 		if seg == ".." {
-			return "", errors.New("arquivo inválido: caminho fora do diretório destino")
+			return "", errors.New(i18n.T("arquivo inválido: caminho fora do diretório destino"))
 		}
 	}
 
 	trimmed := strings.TrimSuffix(name, "/")
 	if trimmed == "" {
-		return "", errors.New("arquivo inválido: nome de entrada vazio")
+		return "", errors.New(i18n.T("arquivo inválido: nome de entrada vazio"))
 	}
 	clean := path.Clean(trimmed)
 	if path.IsAbs(clean) || clean == "." || clean == ".." || strings.HasPrefix(clean, "../") {
-		return "", errors.New("arquivo inválido: caminho fora do diretório destino")
+		return "", errors.New(i18n.T("arquivo inválido: caminho fora do diretório destino"))
 	}
 	if clean != "zlauncher-instance.json" && clean != "minecraft" && !strings.HasPrefix(clean, "minecraft/") {
-		return "", fmt.Errorf("arquivo inválido: entrada não permitida: %s", clean)
+		return "", fmt.Errorf(i18n.T("arquivo inválido: entrada não permitida: %s"), clean)
 	}
 	return clean, nil
 }
@@ -198,12 +199,12 @@ func readManifest(f *zip.File) (*instance.Instance, error) {
 		return nil, err
 	}
 	if len(data) > maxManifestBytes {
-		return nil, errors.New("arquivo inválido: zlauncher-instance.json grande demais")
+		return nil, errors.New(i18n.T("arquivo inválido: zlauncher-instance.json grande demais"))
 	}
 
 	var in instance.Instance
 	if err := json.Unmarshal(data, &in); err != nil {
-		return nil, fmt.Errorf("arquivo inválido: zlauncher-instance.json corrompido: %w", err)
+		return nil, fmt.Errorf(i18n.T("arquivo inválido: zlauncher-instance.json corrompido: %w"), err)
 	}
 	return &in, nil
 }
@@ -230,7 +231,7 @@ func extractFile(f *zip.File, dest string, remaining int64) (int64, error) {
 	}
 	if n > remaining {
 		out.Close()
-		return 0, errors.New("arquivo excede o tamanho máximo permitido")
+		return 0, errors.New(i18n.T("arquivo excede o tamanho máximo permitido"))
 	}
 	if err := out.Close(); err != nil {
 		return 0, err

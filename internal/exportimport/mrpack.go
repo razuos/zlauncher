@@ -1,6 +1,8 @@
 package exportimport
 
-import "errors"
+import (
+	"zlauncher/internal/i18n"
+)
 
 // MrpackIndex is the modrinth.index.json at the root of a .mrpack (spec 9.2).
 type MrpackIndex struct {
@@ -27,4 +29,4 @@ type MrpackEnv struct {
 }
 
 // ErrOffline means the export needs Modrinth to identify mods and the request could not reach it.
-var ErrOffline = errors.New("Exportar como modpack precisa de internet. Use o export completo.")
+var ErrOffline = i18n.Error("Exportar como modpack precisa de internet. Use o export completo.")

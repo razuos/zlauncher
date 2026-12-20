@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/instance"
 	"zlauncher/internal/modrinth"
 	"zlauncher/internal/mods"
@@ -18,10 +19,10 @@ import (
 func (a *App) modInstance(id string) (*instance.Instance, error) {
 	in, err := a.store.Get(id)
 	if err != nil {
-		return nil, errors.New("Instância não encontrada")
+		return nil, errors.New(i18n.T("Instância não encontrada"))
 	}
 	if in.Loader.Type != "fabric" {
-		return nil, errors.New("Mods só funcionam em instâncias Fabric")
+		return nil, errors.New(i18n.T("Mods só funcionam em instâncias Fabric"))
 	}
 	return in, nil
 }
@@ -31,10 +32,10 @@ func (a *App) beginModOp(id string) (func(), error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.running[id] != nil || a.preparing[id] != nil {
-		return nil, errors.New("Feche o jogo para alterar os mods")
+		return nil, errors.New(i18n.T("Feche o jogo para alterar os mods"))
 	}
 	if a.modOps[id] {
-		return nil, errors.New("Aguarde a operação atual terminar")
+		return nil, errors.New(i18n.T("Aguarde a operação atual terminar"))
 	}
 	a.modOps[id] = true
 	return func() {
@@ -142,19 +143,20 @@ func modrinthError(err error) error {
 		return err
 	}
 	msg := err.Error()
-	if strings.HasPrefix(msg, "Já existe um arquivo ") || msg == "Arquivo de mod inválido" {
+	var dupErr *mods.DuplicateFileError
+	if errors.As(err, &dupErr) || msg == i18n.T("Arquivo de mod inválido") {
 		return err
 	}
 
 	var statusErr *modrinth.StatusError
 	if errors.As(err, &statusErr) || errors.Is(err, modrinth.ErrNotFound) {
-		return errors.New("O Modrinth não respondeu. Tente de novo em instantes.")
+		return errors.New(i18n.T("O Modrinth não respondeu. Tente de novo em instantes."))
 	}
 	var urlErr *url.Error
 	var netErr net.Error
 	if errors.As(err, &urlErr) || errors.As(err, &netErr) {
-		return errors.New("Sem conexão com o Modrinth")
+		return errors.New(i18n.T("Sem conexão com o Modrinth"))
 	}
 	log.Printf("zlauncher: %v", err)
-	return errors.New("Não foi possível concluir a operação. Veja o log para mais detalhes.")
+	return errors.New(i18n.T("Não foi possível concluir a operação. Veja o log para mais detalhes."))
 }

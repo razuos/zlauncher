@@ -16,6 +16,7 @@ import (
 
 	"zlauncher/internal/download"
 	"zlauncher/internal/exportimport"
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/instance"
 	"zlauncher/internal/launch"
 	"zlauncher/internal/meta"
@@ -113,6 +114,9 @@ func New(root string, emit func(Event)) (*App, error) {
 			return nil, err
 		}
 	}
+	if s, err := instance.LoadSettings(root); err == nil && s.Locale != "" {
+		i18n.SetLocale(s.Locale)
+	}
 	return &App{
 		root:            root,
 		store:           &instance.Store{Root: root},
@@ -143,9 +147,20 @@ func (a *App) GetSettings() (instance.Settings, error) {
 	return *s, nil
 }
 
+// SetLocale switches the backend messages to locale (pt-BR or en-US) and saves it in settings.
+func (a *App) SetLocale(locale string) error {
+	i18n.SetLocale(locale)
+	s, err := instance.LoadSettings(a.root)
+	if err != nil {
+		return err
+	}
+	s.Locale = i18n.Locale()
+	return instance.SaveSettings(a.root, s)
+}
+
 func (a *App) SetPlayerName(name string) error {
 	if !instance.ValidPlayerName(name) {
-		return errors.New(errInvalidPlayerName)
+		return errors.New(i18n.T(errInvalidPlayerName))
 	}
 	s, err := instance.LoadSettings(a.root)
 	if err != nil {
@@ -186,7 +201,7 @@ func (a *App) EnsureFirstInstance(ctx context.Context) error {
 	}
 	latest := m.Latest.Release
 	if latest == "" {
-		return errors.New("Não foi possível identificar a versão mais recente do Minecraft.")
+		return errors.New(i18n.T("Não foi possível identificar a versão mais recente do Minecraft."))
 	}
 
 	mem := a.defaultMemoryMB()
@@ -232,7 +247,7 @@ func (a *App) ListMinecraftVersions(ctx context.Context, loaderType string) ([]s
 		}
 		return ids, nil
 	default:
-		return nil, fmt.Errorf("Loader não suportado: %s", loaderType)
+		return nil, fmt.Errorf(i18n.T("Loader não suportado: %s"), loaderType)
 	}
 }
 
@@ -248,11 +263,11 @@ func (a *App) ListLoaderVersions(ctx context.Context, mc string) ([]meta.LoaderV
 func (a *App) CreateInstance(req InstanceRequest) (InstanceView, error) {
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
-		return InstanceView{}, errors.New("Informe um nome para a instância")
+		return InstanceView{}, errors.New(i18n.T("Informe um nome para a instância"))
 	}
 	mcVer := strings.TrimSpace(req.MinecraftVersion)
 	if mcVer == "" {
-		return InstanceView{}, errors.New("Selecione uma versão do Minecraft")
+		return InstanceView{}, errors.New(i18n.T("Selecione uma versão do Minecraft"))
 	}
 
 	loaderType := req.LoaderType
@@ -273,7 +288,7 @@ func (a *App) CreateInstance(req InstanceRequest) (InstanceView, error) {
 			}
 		}
 	default:
-		return InstanceView{}, fmt.Errorf("Loader não suportado: %s", loaderType)
+		return InstanceView{}, fmt.Errorf(i18n.T("Loader não suportado: %s"), loaderType)
 	}
 
 	mem := req.MemoryMB
@@ -305,7 +320,7 @@ func (a *App) CreateInstance(req InstanceRequest) (InstanceView, error) {
 func (a *App) UpdateInstance(id string, req InstanceRequest) (InstanceView, error) {
 	in, err := a.store.Get(id)
 	if err != nil {
-		return InstanceView{}, errors.New("Instância não encontrada")
+		return InstanceView{}, errors.New(i18n.T("Instância não encontrada"))
 	}
 
 	if name := strings.TrimSpace(req.Name); name != "" {
@@ -359,7 +374,7 @@ func (a *App) CopyWorld(srcID, world, dstID string) (string, error) {
 	a.mu.Unlock()
 	if busy {
 		// The game rewrites the world while open; a copy taken now could be half-saved.
-		return "", errors.New("Feche o jogo dessa instância antes de copiar o mundo")
+		return "", errors.New(i18n.T("Feche o jogo dessa instância antes de copiar o mundo"))
 	}
 	return a.store.CopyWorld(srcID, world, dstID)
 }
@@ -369,7 +384,7 @@ func (a *App) DeleteInstance(id string) error {
 	busy := a.running[id] != nil || a.preparing[id] != nil || a.modOps[id]
 	a.mu.Unlock()
 	if busy {
-		return errors.New("Não é possível excluir uma instância enquanto ela está aberta")
+		return errors.New(i18n.T("Não é possível excluir uma instância enquanto ela está aberta"))
 	}
 	if err := a.store.Delete(id); err != nil {
 		return err
@@ -449,22 +464,22 @@ func (a *App) Play(id string) error {
 		return err
 	}
 	if !instance.ValidPlayerName(settings.PlayerName) {
-		return errors.New(errInvalidPlayerName)
+		return errors.New(i18n.T(errInvalidPlayerName))
 	}
 
 	in, err := a.store.Get(id)
 	if err != nil {
-		return errors.New("Instância não encontrada")
+		return errors.New(i18n.T("Instância não encontrada"))
 	}
 
 	a.mu.Lock()
 	if a.running[id] != nil || a.preparing[id] != nil {
 		a.mu.Unlock()
-		return errors.New(errAlreadyRunning)
+		return errors.New(i18n.T(errAlreadyRunning))
 	}
 	if a.modOps[id] {
 		a.mu.Unlock()
-		return errors.New("Aguarde a operação atual terminar")
+		return errors.New(i18n.T("Aguarde a operação atual terminar"))
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.preparing[id] = cancel
@@ -492,7 +507,7 @@ func (a *App) ForceStop(id string) error {
 	proc := a.running[id]
 	if proc == nil {
 		a.mu.Unlock()
-		return errors.New("Esta instância não está aberta")
+		return errors.New(i18n.T("Esta instância não está aberta"))
 	}
 	a.forceStopped[id] = true
 	a.mu.Unlock()
@@ -567,7 +582,7 @@ func (a *App) runInstance(ctx context.Context, in *instance.Instance, playerName
 			}
 			a.emit("error", ErrorEvent{
 				ID:      in.ID,
-				Message: fmt.Sprintf("Versão do loader indisponível; usando %s", newVer),
+				Message: i18n.Sprintf("Versão do loader indisponível; usando %s", newVer),
 				Warning: true,
 			})
 			spec.LoaderVersion = newVer
@@ -752,10 +767,10 @@ func friendlyError(err error) string {
 	var urlErr *url.Error
 	var netErr net.Error
 	if errors.As(err, &urlErr) || errors.As(err, &netErr) {
-		return errOfflineNoCache
+		return i18n.T(errOfflineNoCache)
 	}
 	if errors.Is(err, meta.ErrNotFound) {
-		return "Versão não encontrada."
+		return i18n.T("Versão não encontrada.")
 	}
-	return "Não foi possível iniciar o jogo. Veja o log para mais detalhes."
+	return i18n.T("Não foi possível iniciar o jogo. Veja o log para mais detalhes.")
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"zlauncher/internal/download"
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/modrinth"
 	"zlauncher/internal/mods"
 )
@@ -47,11 +48,11 @@ func (a *App) InstallModpack(projectID, name string) (InstanceView, error) {
 		return false
 	})
 	if !ok {
-		return InstanceView{}, errors.New(errNoCompatibleModpack)
+		return InstanceView{}, errors.New(i18n.T(errNoCompatibleModpack))
 	}
 	file, ok := mods.PrimaryFile(v)
 	if !ok {
-		return InstanceView{}, errors.New(errNoCompatibleModpack)
+		return InstanceView{}, errors.New(i18n.T(errNoCompatibleModpack))
 	}
 
 	tmpDir := filepath.Join(a.root, "tmp")

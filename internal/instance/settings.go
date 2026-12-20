@@ -11,6 +11,7 @@ import (
 
 type Settings struct {
 	PlayerName string `json:"playerName"`
+	Locale     string `json:"locale,omitempty"`
 }
 
 func LoadSettings(root string) (*Settings, error) {

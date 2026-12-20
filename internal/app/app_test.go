@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"zlauncher/internal/download"
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/instance"
 	"zlauncher/internal/javart"
 	"zlauncher/internal/launch"
@@ -521,5 +522,41 @@ func TestEnsureFirstInstance(t *testing.T) {
 	}
 	if len(list) != 1 {
 		t.Fatalf("len(list) after second EnsureFirstInstance = %d, want 1", len(list))
+	}
+}
+
+func TestSetLocalePersistsToSettings(t *testing.T) {
+	prev := i18n.Locale()
+	t.Cleanup(func() { i18n.SetLocale(prev) })
+	root := t.TempDir()
+	a, err := New(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetLocale("en-US"); err != nil {
+		t.Fatal(err)
+	}
+	s, err := instance.LoadSettings(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Locale != "en-US" {
+		t.Fatalf("saved locale = %q, want en-US", s.Locale)
+	}
+	if err := a.SetLocale("xx"); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ = instance.LoadSettings(root); s.Locale != "pt-BR" {
+		t.Fatalf("saved locale after invalid = %q, want pt-BR", s.Locale)
+	}
+	i18n.SetLocale("pt-BR")
+	if err := instance.SaveSettings(root, &instance.Settings{PlayerName: "Steve", Locale: "en-US"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := New(root, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := i18n.Locale(); got != "en-US" {
+		t.Fatalf("locale after New = %q, want en-US", got)
 	}
 }

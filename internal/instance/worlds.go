@@ -1,6 +1,8 @@
 package instance
 
 import (
+	"zlauncher/internal/i18n"
+
 	"errors"
 	"fmt"
 	"os"
@@ -41,17 +43,17 @@ func (s *Store) ListWorlds(id string) ([]string, error) {
 // on conflict. Returns the folder name used in the destination. The source is never touched.
 func (s *Store) CopyWorld(srcID, world, dstID string) (string, error) {
 	if !validID(srcID) || !validID(dstID) {
-		return "", errors.New("Instância inválida")
+		return "", errors.New(i18n.T("Instância inválida"))
 	}
 	if !validID(world) {
-		return "", errors.New("Mundo inválido")
+		return "", errors.New(i18n.T("Mundo inválido"))
 	}
 	src := filepath.Join(s.savesDir(srcID), world)
 	if _, err := os.Stat(filepath.Join(src, "level.dat")); err != nil {
-		return "", errors.New("Mundo não encontrado")
+		return "", errors.New(i18n.T("Mundo não encontrado"))
 	}
 	if _, err := os.Stat(s.Dir(dstID)); err != nil {
-		return "", errors.New("Instância de destino não encontrada")
+		return "", errors.New(i18n.T("Instância de destino não encontrada"))
 	}
 	if err := os.MkdirAll(s.savesDir(dstID), 0o755); err != nil {
 		return "", err

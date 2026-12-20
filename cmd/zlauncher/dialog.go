@@ -5,6 +5,7 @@ import (
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/instance"
 )
 
@@ -17,9 +18,9 @@ type DialogService struct {
 // PickImportZip opens a native file picker for importing an instance .zip.
 func (d *DialogService) PickImportZip() (string, error) {
 	dlg := d.app.Dialog.OpenFile().
-		SetTitle("Importar instância ou modpack").
+		SetTitle(i18n.T("Importar instância ou modpack")).
 		CanChooseFiles(true).
-		AddFilter("Instância ou modpack (*.zip, *.mrpack)", "*.zip;*.mrpack")
+		AddFilter(i18n.T("Instância ou modpack (*.zip, *.mrpack)"), "*.zip;*.mrpack")
 	if d.win != nil {
 		dlg.AttachToWindow(d.win)
 	}
@@ -30,9 +31,9 @@ func (d *DialogService) PickImportZip() (string, error) {
 func (d *DialogService) PickExportMrpack(defaultName string) (string, error) {
 	filename := instance.Slug(defaultName) + ".mrpack"
 	dlg := d.app.Dialog.SaveFile().
-		SetMessage("Exportar modpack").
+		SetMessage(i18n.T("Exportar modpack")).
 		SetFilename(filename).
-		AddFilter("Modpack (*.mrpack)", "*.mrpack")
+		AddFilter(i18n.T("Modpack (*.mrpack)"), "*.mrpack")
 	if d.win != nil {
 		dlg.AttachToWindow(d.win)
 	}
@@ -50,9 +51,9 @@ func (d *DialogService) PickExportMrpack(defaultName string) (string, error) {
 func (d *DialogService) PickExportZip(defaultName string) (string, error) {
 	filename := instance.Slug(defaultName) + ".zip"
 	dlg := d.app.Dialog.SaveFile().
-		SetMessage("Exportar instância").
+		SetMessage(i18n.T("Exportar instância")).
 		SetFilename(filename).
-		AddFilter("Instância zlauncher (*.zip)", "*.zip")
+		AddFilter(i18n.T("Instância zlauncher (*.zip)"), "*.zip")
 	if d.win != nil {
 		dlg.AttachToWindow(d.win)
 	}

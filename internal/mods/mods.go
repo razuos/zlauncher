@@ -2,10 +2,11 @@
 package mods
 
 import (
+	"zlauncher/internal/i18n"
+
 	"crypto/sha1"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"io"
 	"log"
 	"os"
@@ -27,7 +28,7 @@ type Mod struct {
 	VersionNumber string `json:"versionNumber"`
 }
 
-var errInvalidFile = errors.New("Arquivo de mod inválido")
+var errInvalidFile = i18n.Error("Arquivo de mod inválido")
 
 // Dir returns the mods folder of an instance.
 func Dir(gameDir string) string {
@@ -87,7 +88,7 @@ func SetEnabled(gameDir, file string, enabled bool) (string, error) {
 		next += disabledSuffix
 	}
 	if _, err := os.Stat(filepath.Join(Dir(gameDir), next)); err == nil {
-		return "", fmt.Errorf("Já existe um arquivo %s na pasta de mods", next)
+		return "", &DuplicateFileError{Name: next}
 	}
 	if err := os.Rename(path, filepath.Join(Dir(gameDir), next)); err != nil {
 		return "", err
@@ -128,4 +129,11 @@ func fileSHA1(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// DuplicateFileError means a mod file with the same name already exists in the mods folder.
+type DuplicateFileError struct{ Name string }
+
+func (e *DuplicateFileError) Error() string {
+	return i18n.Sprintf("Já existe um arquivo %s na pasta de mods", e.Name)
 }

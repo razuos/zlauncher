@@ -178,7 +178,7 @@ func TestModrinthErrorClassification(t *testing.T) {
 	wantErr(t, modrinthError(&modrinth.StatusError{Code: 500}), "O Modrinth não respondeu. Tente de novo em instantes.")
 	wantErr(t, modrinthError(fmt.Errorf("x: %w", modrinth.ErrNotFound)), "O Modrinth não respondeu. Tente de novo em instantes.")
 	wantErr(t, modrinthError(&url.Error{Op: "Get", URL: "u", Err: errors.New("dial")}), "Sem conexão com o Modrinth")
-	wantErr(t, modrinthError(errors.New("Já existe um arquivo a.jar na pasta de mods")), "Já existe um arquivo a.jar na pasta de mods")
+	wantErr(t, modrinthError(&mods.DuplicateFileError{Name: "a.jar"}), "Já existe um arquivo a.jar na pasta de mods")
 }
 
 func TestInstallModAbortsWhenIdentifyFails(t *testing.T) {

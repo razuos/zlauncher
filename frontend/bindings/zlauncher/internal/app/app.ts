@@ -168,6 +168,13 @@ export function SearchMods(id: string, query: string): $CancellablePromise<modri
     });
 }
 
+/**
+ * SetLocale switches the backend messages to locale (pt-BR or en-US) and saves it in settings.
+ */
+export function SetLocale(locale: string): $CancellablePromise<void> {
+    return $Call.ByID(2973788174, locale);
+}
+
 export function SetModEnabled(id: string, file: string, enabled: boolean): $CancellablePromise<void> {
     return $Call.ByID(93345881, id, file, enabled);
 }

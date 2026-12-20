@@ -3,11 +3,11 @@ package mods
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 
 	"zlauncher/internal/download"
+	"zlauncher/internal/i18n"
 	"zlauncher/internal/modrinth"
 )
 
@@ -25,9 +25,9 @@ type NoVersionError struct {
 
 func (e *NoVersionError) Error() string {
 	if e.Dependency {
-		return fmt.Sprintf("Dependência %s não tem versão para Minecraft %s", e.Name, e.MC)
+		return i18n.Sprintf("Dependência %s não tem versão para Minecraft %s", e.Name, e.MC)
 	}
-	return fmt.Sprintf("Esse mod não tem versão para Minecraft %s", e.MC)
+	return i18n.Sprintf("Esse mod não tem versão para Minecraft %s", e.MC)
 }
 
 // PlanInstall resolves projectID and its required dependencies for Fabric on mcVersion.
@@ -133,7 +133,7 @@ func ApplyInstall(ctx context.Context, gameDir string, dl *download.Downloader, 
 				return err
 			}
 			if sum != f.Hashes.SHA1 {
-				return fmt.Errorf("Já existe um arquivo %s na pasta de mods", f.Filename)
+				return &DuplicateFileError{Name: f.Filename}
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err

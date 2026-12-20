@@ -1,6 +1,8 @@
 package app
 
 import (
+	"zlauncher/internal/i18n"
+
 	"errors"
 	"os"
 	"os/exec"
@@ -25,7 +27,7 @@ var openWithOS = func(target string) error {
 // OpenInstanceDir opens the instance directory in the system file manager.
 func (a *App) OpenInstanceDir(id string) error {
 	if _, err := a.store.Get(id); err != nil {
-		return errors.New("Instância não encontrada")
+		return errors.New(i18n.T("Instância não encontrada"))
 	}
 	dir := a.store.Dir(id)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -37,7 +39,7 @@ func (a *App) OpenInstanceDir(id string) error {
 // OpenLog opens the instance's latest launcher log in the system's default viewer.
 func (a *App) OpenLog(id string) error {
 	if _, err := a.store.Get(id); err != nil {
-		return errors.New("Instância não encontrada")
+		return errors.New(i18n.T("Instância não encontrada"))
 	}
 	logPath := a.LogPath(id)
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {

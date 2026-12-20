@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - Build e testes no Linux sempre com `-tags gtk3`: `go test -tags gtk3 ./internal/<pkg>/ -run <Test> -v`.
-- Bindings TS são gerados, nunca editados à mão: `go run github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -ts -f "-tags gtk3" ./...`
+- Bindings TS são gerados, nunca editados à mão: `go run -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0 generate bindings -ts -f "-tags gtk3" ./...`
 - Verificação final de toda task que toca o frontend: `npm --prefix frontend run check` → `0 ERRORS 0 WARNINGS`.
 - Base da API: `https://api.modrinth.com/v2`. Todo request ao Modrinth envia `User-Agent: zlauncher/<launcherVersion>`, sem dados pessoais.
 - Só Fabric e só Minecraft ≥ 1.21. "Versão suportada" = está na lista de `a.launcher.Meta.Releases(ctx)` (que já corta em 1.21).

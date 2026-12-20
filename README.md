@@ -71,3 +71,14 @@ make release
 - **Windows (`build/zlauncher.exe`):** o cross-compile a partir do Linux funciona diretamente com `CGO_ENABLED=0 GOOS=windows GOARCH=amd64` (sem necessidade de MinGW ou Docker), pois o backend Windows do Wails v3 usa chamadas Win32/WebView2 em Go puro. No Windows, basta executar `zlauncher.exe` (requer WebView2 Runtime, já incluso no Windows 10/11).
 
 Ambos os artefatos são 100% portáteis: todos os dados (instâncias, mundos, mods, bibliotecas, Java gerenciado e cache da WebView) são gravados em `<dir-do-executável>/data`.
+
+### Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+Os executáveis Windows publicados nas releases do GitHub são gerados pelo workflow `.github/workflows/release.yaml` a partir deste repositório e assinados via SignPath após aprovação manual.
+
+- Committers e revisores: Rafael Souza
+- Aprovadores: Rafael Souza
+
+Privacidade: este programa não transfere nenhuma informação para outros sistemas em rede, exceto quando solicitado pelo usuário ou por quem o instala ou opera (downloads do Minecraft, Java e mods a partir dos serviços oficiais da Mojang, Fabric, Modrinth e GitHub).

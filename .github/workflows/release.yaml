@@ -1,0 +1,78 @@
+# Runs on the public GitHub mirror (Gitea ignores .github/ when .gitea/workflows exists).
+# Builds release artifacts, signs zlauncher.exe via SignPath when configured, and publishes a GitHub release on tags.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26.12"
+          cache: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Linux desktop build dependencies
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Install frontend dependencies
+        run: npm --prefix frontend ci
+
+      - name: Build release packages
+        run: make release
+
+      - name: Upload unsigned Windows executable
+        id: upload-unsigned
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/zlauncher.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Sign Windows executable
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload-unsigned.outputs.artifact-id }}
+          skip-decompress: true
+          wait-for-completion: true
+          # Every release needs manual approval in SignPath.
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: build/signed
+
+      - name: Use signed executable
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        run: mv -f build/signed/zlauncher.exe build/zlauncher.exe
+
+      - name: Upload Linux package
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/zlauncher-linux-amd64.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" build/zlauncher.exe build/zlauncher-linux-amd64.tar.gz --title "$GITHUB_REF_NAME" --generate-notes

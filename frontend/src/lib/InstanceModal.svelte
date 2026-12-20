@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { Events } from "@wailsio/runtime";
+  import * as AppEvents from "../../bindings/events/index.js";
   import * as AppService from "../../bindings/zlauncher/internal/app/app.js";
   import {
     InstanceRequest,
@@ -7,6 +9,7 @@
     type SystemInfo,
   } from "../../bindings/zlauncher/internal/app/models.js";
   import type { LoaderVersion } from "../../bindings/zlauncher/internal/meta/models.js";
+  import type { SearchHit } from "../../bindings/zlauncher/internal/modrinth/models.js";
 
   interface Props {
     mode: "create" | "edit";
@@ -34,6 +37,18 @@
   let loadingLoaders = $state(false);
   let saving = $state(false);
   let errorMsg = $state("");
+
+  let modpack = $state(false);
+  let query = $state("");
+  let hits = $state<SearchHit[]>([]);
+  let searching = $state(false);
+  let searchSeq = 0;
+  let selected = $state<SearchHit | null>(null);
+  let progress = $state<{ done: number; total: number } | null>(null);
+  let stopProgress: (() => void) | null = null;
+  const installLabel = $derived(
+    progress && progress.total > 0 ? `Instalando… ${progress.done}/${progress.total}` : "Instalando…",
+  );
 
   let mcReqSeq = 0;
   let loaderReqSeq = 0;
@@ -130,12 +145,70 @@
       extraJvmText = "";
       void loadMinecraftVersions("vanilla", false);
     }
+    return () => stopProgress?.();
   });
 
-  function selectLoader(next: "vanilla" | "fabric") {
-    if (loaderType === next) return;
+  function selectLoader(next: "vanilla" | "fabric" | "modpack") {
+    if (next === "modpack") {
+      modpack = true;
+      return;
+    }
+    const changed = modpack || loaderType !== next;
+    modpack = false;
+    if (!changed) return;
     loaderType = next;
     void loadMinecraftVersions(next, mode === "edit");
+  }
+
+  async function runSearch(q: string) {
+    const seq = ++searchSeq;
+    if (!q) {
+      hits = [];
+      searching = false;
+      return;
+    }
+    errorMsg = "";
+    searching = true;
+    try {
+      const res = await AppService.SearchModpacks(q);
+      if (seq !== searchSeq) return;
+      hits = res;
+    } catch (err) {
+      if (seq !== searchSeq) return;
+      hits = [];
+      errorMsg = errorText(err);
+    } finally {
+      if (seq === searchSeq) searching = false;
+    }
+  }
+
+  // Debounce: each keystroke cancels the pending search through the effect cleanup.
+  $effect(() => {
+    if (!modpack) return;
+    const q = query.trim();
+    const timer = setTimeout(() => void runSearch(q), 300);
+    return () => clearTimeout(timer);
+  });
+
+  // Progress is subscribed only while an install runs.
+  async function installModpack() {
+    if (!selected) return;
+    errorMsg = "";
+    saving = true;
+    stopProgress = Events.On(AppEvents.ImportProgress, (ev: { data?: { done: number; total: number } }) => {
+      if (ev.data) progress = ev.data;
+    });
+    try {
+      const saved = await AppService.InstallModpack(selected.project_id, name.trim());
+      onsaved(saved);
+    } catch (err) {
+      errorMsg = errorText(err);
+    } finally {
+      stopProgress?.();
+      stopProgress = null;
+      progress = null;
+      saving = false;
+    }
   }
 
   function handleMcChange(e: Event) {
@@ -148,6 +221,10 @@
   async function handleSubmit(e: Event) {
     e.preventDefault();
     errorMsg = "";
+    if (modpack) {
+      await installModpack();
+      return;
+    }
     const trimmedName = name.trim();
     if (!trimmedName) {
       errorMsg = "Informe um nome para a instância.";
@@ -214,9 +291,9 @@
           id="inst-name"
           type="text"
           bind:value={name}
-          placeholder="Ex.: Survival com amigos"
+          placeholder={modpack ? "Vazio: usa o nome do modpack" : "Ex.: Survival com amigos"}
           autocomplete="off"
-          required
+          required={!modpack}
         />
       </div>
 
@@ -234,21 +311,67 @@
         <div class="segmented" role="group" aria-label="Loader">
           <button
             type="button"
-            class:active={loaderType === "vanilla"}
+            class:active={!modpack && loaderType === "vanilla"}
             onclick={() => selectLoader("vanilla")}
           >
             Vanilla
           </button>
           <button
             type="button"
-            class:active={loaderType === "fabric"}
+            class:active={!modpack && loaderType === "fabric"}
             onclick={() => selectLoader("fabric")}
           >
             Fabric
           </button>
+          <button type="button" class:active={modpack} onclick={() => selectLoader("modpack")}>
+            Modpack
+          </button>
         </div>
       </div>
 
+      {#if modpack}
+      <div class="field">
+        <label for="inst-modpack-query">Buscar modpack no Modrinth</label>
+        <input
+          id="inst-modpack-query"
+          type="search"
+          placeholder="Nome do modpack"
+          bind:value={query}
+          disabled={saving}
+        />
+      </div>
+
+      {#if searching}
+        <p class="hint">Buscando…</p>
+      {:else if query.trim() && hits.length === 0}
+        <p class="hint">Nenhum resultado.</p>
+      {:else}
+        <ul class="results">
+          {#each hits as hit (hit.project_id)}
+            <li>
+              <button
+                type="button"
+                class="result"
+                class:selected={selected?.project_id === hit.project_id}
+                disabled={saving}
+                onclick={() => (selected = hit)}
+              >
+                {#if hit.icon_url}
+                  <img class="icon" src={hit.icon_url} alt="" />
+                {:else}
+                  <span class="icon icon-empty" aria-hidden="true"></span>
+                {/if}
+                <span class="info">
+                  <span class="title">{hit.title}</span>
+                  <span class="desc">{hit.description}</span>
+                  <span class="sub">{hit.downloads.toLocaleString("pt-BR")} downloads</span>
+                </span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {:else}
       <div class="field">
         <label for="inst-mc">Versão</label>
         <select
@@ -269,7 +392,9 @@
         </select>
       </div>
       {/if}
+      {/if}
 
+      {#if !modpack}
       <div class="advanced-section">
         <button
           type="button"
@@ -339,6 +464,7 @@
           </div>
         {/if}
       </div>
+      {/if}
 
       {#if errorMsg}
         <p class="inline-error">{errorMsg}</p>
@@ -351,9 +477,15 @@
         <button
           type="submit"
           class="btn btn-primary"
-          disabled={saving || loadingMc || !mcVersion}
+          disabled={saving || (modpack ? !selected : loadingMc || !mcVersion)}
         >
-          {saving ? "Salvando…" : mode === "edit" ? "Salvar" : "Criar"}
+          {#if saving}
+            {modpack ? installLabel : "Salvando…"}
+          {:else if mode === "edit"}
+            Salvar
+          {:else}
+            {modpack ? "Instalar" : "Criar"}
+          {/if}
         </button>
       </div>
     </form>
@@ -380,7 +512,7 @@
 
   .segmented {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: 1fr 1fr 1fr;
     gap: 6px;
   }
 
@@ -452,6 +584,85 @@
   .slider-bounds {
     display: flex;
     justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .hint {
+    margin: 8px 0 0;
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+
+  .results {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+
+  .result {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: none;
+    color: var(--text);
+    text-align: left;
+  }
+
+  .result:hover:not(:disabled) {
+    background: var(--surface-active);
+  }
+
+  .result.selected {
+    border-color: var(--accent);
+  }
+
+  .icon {
+    flex: 0 0 auto;
+    width: 36px;
+    height: 36px;
+    border-radius: 6px;
+    object-fit: cover;
+  }
+
+  .icon-empty {
+    display: block;
+    background: var(--surface-active);
+  }
+
+  .info {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .title {
+    font-size: 13px;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .desc {
+    font-size: 12px;
+    color: var(--text-muted);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  .sub {
     font-size: 11px;
     color: var(--text-muted);
   }

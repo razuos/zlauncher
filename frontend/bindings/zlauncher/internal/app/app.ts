@@ -87,6 +87,15 @@ export function InstallMod(id: string, projectID: string): $CancellablePromise<v
     return $Call.ByID(1229187781, id, projectID);
 }
 
+/**
+ * InstallModpack creates a new instance from the newest compatible Fabric build of a Modrinth modpack.
+ */
+export function InstallModpack(projectID: string, name: string): $CancellablePromise<$models.InstanceView> {
+    return $Call.ByID(2514639584, projectID, name).then(($result: any) => {
+        return $$createType0($result);
+    });
+}
+
 export function InstanceDir(id: string): $CancellablePromise<string> {
     return $Call.ByID(3704991046, id);
 }
@@ -145,6 +154,12 @@ export function Play(id: string): $CancellablePromise<void> {
 
 export function RemoveMod(id: string, file: string): $CancellablePromise<void> {
     return $Call.ByID(3291913968, id, file);
+}
+
+export function SearchModpacks(query: string): $CancellablePromise<modrinth$0.SearchHit[]> {
+    return $Call.ByID(595970178, query).then(($result: any) => {
+        return $$createType9($result);
+    });
 }
 
 export function SearchMods(id: string, query: string): $CancellablePromise<modrinth$0.SearchHit[]> {

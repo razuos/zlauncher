@@ -402,7 +402,7 @@ func (a *App) ImportInstance(zipPath string) (InstanceView, error) {
 	}
 	var in *instance.Instance
 	if isMrpack {
-		in, err = a.importMrpack(zipPath)
+		in, err = a.importMrpack(context.Background(), zipPath)
 	} else {
 		in, err = exportimport.Import(a.store, zipPath)
 	}
@@ -412,8 +412,8 @@ func (a *App) ImportInstance(zipPath string) (InstanceView, error) {
 	return a.toView(*in), nil
 }
 
-func (a *App) importMrpack(zipPath string) (*instance.Instance, error) {
-	ctx := context.Background()
+// supportedMC reports whether a Minecraft version is one zlauncher can run (1.21 and newer).
+func (a *App) supportedMC(ctx context.Context) (func(string) bool, error) {
 	releases, err := a.launcher.Meta.Releases(ctx)
 	if err != nil {
 		return nil, errors.New(friendlyError(err))
@@ -422,9 +422,17 @@ func (a *App) importMrpack(zipPath string) (*instance.Instance, error) {
 	for _, r := range releases {
 		supported[r.ID] = true
 	}
+	return func(mc string) bool { return supported[mc] }, nil
+}
+
+func (a *App) importMrpack(ctx context.Context, zipPath string) (*instance.Instance, error) {
+	supported, err := a.supportedMC(ctx)
+	if err != nil {
+		return nil, err
+	}
 	in, err := exportimport.ImportMrpack(ctx, a.store, zipPath, exportimport.MrpackImportOptions{
 		DL:          a.modDL,
-		SupportedMC: func(mc string) bool { return supported[mc] },
+		SupportedMC: supported,
 		OnProgress: func(p download.Progress) {
 			a.emit("import:progress", ImportProgressEvent{Done: p.Done, Total: p.Total})
 		},

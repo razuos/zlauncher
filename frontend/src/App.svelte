@@ -13,6 +13,7 @@
     type PrepareProgressEvent,
   } from "../bindings/zlauncher/internal/app/models.js";
   import CopyWorldModal from "./lib/CopyWorldModal.svelte";
+  import ModsModal from "./lib/ModsModal.svelte";
   import ExportModal from "./lib/ExportModal.svelte";
   import InstanceModal from "./lib/InstanceModal.svelte";
 
@@ -55,6 +56,7 @@
   );
   let exportTarget = $state<InstanceView | null>(null);
   let copyWorldSource = $state<InstanceView | null>(null);
+  let modsTarget = $state<InstanceView | null>(null);
   let deleteTarget = $state<InstanceView | null>(null);
   let importing = $state(false);
 
@@ -509,6 +511,18 @@
                   >
                     Copiar mundo…
                   </button>
+                  {#if inst.loaderType === "fabric"}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onclick={() => {
+                        openMenuId = null;
+                        modsTarget = inst;
+                      }}
+                    >
+                      Mods…
+                    </button>
+                  {/if}
                   <button
                     type="button"
                     role="menuitem"
@@ -636,6 +650,10 @@
       showNotice("info", `Mundo “${worldName}” copiado para “${target.name}”.`);
     }}
   />
+{/if}
+
+{#if modsTarget}
+  <ModsModal instance={modsTarget} onclose={() => (modsTarget = null)} />
 {/if}
 
 {#if deleteTarget}

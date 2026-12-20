@@ -4,6 +4,7 @@
   import type { InstanceView } from "../../bindings/zlauncher/internal/app/models.js";
   import type { Mod } from "../../bindings/zlauncher/internal/mods/models.js";
   import type { SearchHit } from "../../bindings/zlauncher/internal/modrinth/models.js";
+  import { getLocale, t } from "./i18n.svelte";
 
   interface Props {
     instance: InstanceView;
@@ -27,7 +28,7 @@
   function errorText(err: unknown): string {
     if (err instanceof Error) return err.message;
     if (typeof err === "string") return err;
-    return "Ocorreu um erro inesperado.";
+    return t("Ocorreu um erro inesperado.");
   }
 
   function installedOf(hit: SearchHit): Mod | undefined {
@@ -115,7 +116,7 @@
   }}
 >
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mods-title">
-    <h2 id="mods-title">Mods de “{instance.name}”</h2>
+    <h2 id="mods-title">{t("Mods de “{name}”", { name: instance.name })}</h2>
 
     <div class="segmented" role="tablist">
       <button
@@ -125,7 +126,7 @@
         class:active={tab === "installed"}
         onclick={() => (tab = "installed")}
       >
-        Instalados
+        {t("Instalados")}
       </button>
       <button
         type="button"
@@ -134,15 +135,15 @@
         class:active={tab === "search"}
         onclick={() => (tab = "search")}
       >
-        Buscar
+        {t("Buscar")}
       </button>
     </div>
 
     {#if tab === "installed"}
       {#if loadingMods}
-        <p class="hint">Carregando mods…</p>
+        <p class="hint">{t("Carregando mods…")}</p>
       {:else if mods.length === 0}
-        <p class="hint">Nenhum mod instalado.</p>
+        <p class="hint">{t("Nenhum mod instalado.")}</p>
       {:else}
         <ul class="list">
           {#each mods as mod (mod.file)}
@@ -160,7 +161,7 @@
               </div>
               {#if confirmRemove === mod.file}
                 <span class="confirm">
-                  Remover {mod.title || mod.file}?
+                  {t("Remover {name}?", { name: mod.title || mod.file })}
                   <button
                     type="button"
                     class="btn btn-danger btn-small"
@@ -170,7 +171,7 @@
                       void act(() => AppService.RemoveMod(instance.id, mod.file));
                     }}
                   >
-                    Sim
+                    {t("Sim")}
                   </button>
                   <button
                     type="button"
@@ -178,7 +179,7 @@
                     disabled={busy}
                     onclick={() => (confirmRemove = "")}
                   >
-                    Não
+                    {t("Não")}
                   </button>
                 </span>
               {:else}
@@ -187,7 +188,7 @@
                     type="checkbox"
                     checked={mod.enabled}
                     disabled={busy}
-                    aria-label={`Ativar ${mod.title || mod.file}`}
+                    aria-label={t("Ativar {name}", { name: mod.title || mod.file })}
                     onchange={(e) => {
                       const enabled = e.currentTarget.checked;
                       void act(() => AppService.SetModEnabled(instance.id, mod.file, enabled));
@@ -200,7 +201,7 @@
                   disabled={busy}
                   onclick={() => (confirmRemove = mod.file)}
                 >
-                  Remover
+                  {t("Remover")}
                 </button>
               {/if}
             </li>
@@ -209,20 +210,20 @@
       {/if}
     {:else}
       <div class="field">
-        <label for="mods-query">Buscar no Modrinth</label>
+        <label for="mods-query">{t("Buscar no Modrinth")}</label>
         <input
           id="mods-query"
           type="search"
-          placeholder="Nome do mod"
+          placeholder={t("Nome do mod")}
           bind:value={query}
           disabled={busy}
         />
       </div>
 
       {#if searching}
-        <p class="hint">Buscando…</p>
+        <p class="hint">{t("Buscando…")}</p>
       {:else if query.trim() && hits.length === 0}
-        <p class="hint">Nenhum resultado.</p>
+        <p class="hint">{t("Nenhum resultado.")}</p>
       {:else}
         <ul class="list">
           {#each hits as hit (hit.project_id)}
@@ -236,13 +237,13 @@
               <div class="info">
                 <span class="title">{hit.title}</span>
                 <span class="desc">{hit.description}</span>
-                <span class="sub">{hit.downloads.toLocaleString("pt-BR")} downloads</span>
+                <span class="sub">{t("{count} downloads", { count: hit.downloads.toLocaleString(getLocale()) })}</span>
               </div>
               {#if installing === hit.project_id}
-                <button type="button" class="btn btn-small" disabled>Instalando…</button>
+                <button type="button" class="btn btn-small" disabled>{t("Instalando…")}</button>
               {:else if local}
                 <button type="button" class="btn btn-small" disabled>
-                  {local.enabled ? "Instalado" : "Instalado (desligado)"}
+                  {local.enabled ? t("Instalado") : t("Instalado (desligado)")}
                 </button>
               {:else}
                 <button
@@ -251,7 +252,7 @@
                   disabled={busy}
                   onclick={() => void install(hit)}
                 >
-                  Instalar
+                  {t("Instalar")}
                 </button>
               {/if}
             </li>
@@ -265,7 +266,7 @@
     {/if}
 
     <div class="modal-actions">
-      <button type="button" class="btn" onclick={onclose} disabled={busy}>Fechar</button>
+      <button type="button" class="btn" onclick={onclose} disabled={busy}>{t("Fechar")}</button>
     </div>
   </div>
 </div>

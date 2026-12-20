@@ -2,6 +2,7 @@
   import * as DialogService from "../../bindings/zlauncher/cmd/zlauncher/dialogservice.js";
   import * as AppService from "../../bindings/zlauncher/internal/app/app.js";
   import type { InstanceView } from "../../bindings/zlauncher/internal/app/models.js";
+  import { t } from "./i18n.svelte";
   import { ExportOptions } from "../../bindings/zlauncher/internal/exportimport/models.js";
 
   interface Props {
@@ -21,7 +22,7 @@
   function errorText(err: unknown): string {
     if (err instanceof Error) return err.message;
     if (typeof err === "string") return err;
-    return "Não foi possível exportar a instância.";
+    return t("Não foi possível exportar a instância.");
   }
 
   async function handleExport() {
@@ -76,16 +77,16 @@
   }}
 >
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
-    <h2 id="export-modal-title">Exportar “{instance.name}”</h2>
+    <h2 id="export-modal-title">{t("Exportar “{name}”", { name: instance.name })}</h2>
 
-    <div class="segmented" role="group" aria-label="Formato">
+    <div class="segmented" role="group" aria-label={t("Formato")}>
       <button
         type="button"
         class:active={format === "zip"}
         disabled={exporting}
         onclick={() => (format = "zip")}
       >
-        Completo (.zip)
+        {t("Completo (.zip)")}
       </button>
       <button
         type="button"
@@ -93,27 +94,27 @@
         disabled={exporting}
         onclick={() => (format = "mrpack")}
       >
-        Modpack (.mrpack)
+        {t("Modpack (.mrpack)")}
       </button>
     </div>
 
     {#if format === "zip"}
       <p class="hint">
-        Mods, configurações de mods, resource packs e shader packs são sempre incluídos.
+        {t("Mods, configurações de mods, resource packs e shader packs são sempre incluídos.")}
       </p>
     {:else}
-      <p class="hint">Leve. Os mods são baixados ao importar.</p>
+      <p class="hint">{t("Leve. Os mods são baixados ao importar.")}</p>
     {/if}
 
     <label class="checkbox-row">
       <input type="checkbox" bind:checked={includeOptions} disabled={exporting} />
-      <span>Incluir configurações (options.txt)</span>
+      <span>{t("Incluir configurações (options.txt)")}</span>
     </label>
 
     {#if format === "zip"}
       <label class="checkbox-row">
         <input type="checkbox" bind:checked={includeSaves} disabled={exporting} />
-        <span>Incluir mundos</span>
+        <span>{t("Incluir mundos")}</span>
       </label>
     {/if}
 
@@ -123,10 +124,10 @@
 
     <div class="modal-actions">
       <button type="button" class="btn" onclick={onclose} disabled={exporting}>
-        Cancelar
+        {t("Cancelar")}
       </button>
       <button type="button" class="btn btn-primary" onclick={handleExport} disabled={exporting}>
-        {exporting ? "Exportando…" : "Exportar…"}
+        {exporting ? t("Exportando…") : t("Exportar…")}
       </button>
     </div>
   </div>

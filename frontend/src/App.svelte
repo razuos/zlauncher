@@ -16,6 +16,7 @@
   import ModsModal from "./lib/ModsModal.svelte";
   import ExportModal from "./lib/ExportModal.svelte";
   import InstanceModal from "./lib/InstanceModal.svelte";
+  import { t, setLocale, detectLocale, getLocale, type Locale } from "./lib/i18n.svelte";
 
   interface Notice {
     kind: "error" | "warning" | "info";
@@ -62,8 +63,8 @@
   let importProgress = $state<{ done: number; total: number } | null>(null);
   const importLabel = $derived(
     importProgress && importProgress.total > 0
-      ? `Importando… ${importProgress.done}/${importProgress.total}`
-      : "Importando…",
+      ? t("Importando… {done}/{total}", { done: importProgress.done, total: importProgress.total })
+      : t("Importando…"),
   );
 
   const selectedInstance = $derived(instances.find((i) => i.id === selectedId) ?? null);
@@ -79,7 +80,7 @@
   function errorText(err: unknown): string {
     if (err instanceof Error) return err.message;
     if (typeof err === "string") return err;
-    return "Ocorreu um erro inesperado.";
+    return t("Ocorreu um erro inesperado.");
   }
 
   function showNotice(kind: Notice["kind"], message: string) {
@@ -96,19 +97,23 @@
   function phaseLabel(p: PrepareProgressEvent): string {
     switch (p.phase) {
       case "metadata":
-        return "Preparando…";
+        return t("Preparando…");
       case "java":
-        return p.total > 0 ? `Baixando Java (${p.done}/${p.total})` : "Baixando Java";
+        return p.total > 0
+          ? t("Baixando Java ({done}/{total})", { done: p.done, total: p.total })
+          : t("Baixando Java");
       case "libraries":
         return p.total > 0
-          ? `Baixando bibliotecas (${p.done}/${p.total})`
-          : "Baixando bibliotecas";
+          ? t("Baixando bibliotecas ({done}/{total})", { done: p.done, total: p.total })
+          : t("Baixando bibliotecas");
       case "client":
-        return "Baixando o jogo";
+        return t("Baixando o jogo");
       case "assets":
-        return p.total > 0 ? `Baixando assets ${p.done}/${p.total}` : "Baixando assets";
+        return p.total > 0
+          ? t("Baixando assets {done}/{total}", { done: p.done, total: p.total })
+          : t("Baixando assets");
       default:
-        return "Preparando…";
+        return t("Preparando…");
     }
   }
 
@@ -186,7 +191,7 @@
       if (!zipPath) return;
       const imported = await AppService.ImportInstance(zipPath);
       await refreshInstances(imported.id);
-      showNotice("info", `Instância “${imported.name}” importada.`);
+      showNotice("info", t("Instância “{name}” importada.", { name: imported.name }));
     } catch (err) {
       showNotice("error", errorText(err));
     } finally {
@@ -261,6 +266,12 @@
     }
   }
 
+  function handleLocaleChange(e: Event) {
+    const next = (e.currentTarget as HTMLSelectElement).value as Locale;
+    setLocale(next);
+    AppService.SetLocale(next).catch(() => {});
+  }
+
   onMount(() => {
     const offProgress = Events.On(AppEvents.PrepareProgress, (ev: { data?: PrepareProgressEvent }) => {
       const p = ev.data;
@@ -321,6 +332,9 @@
           AppService.GetSettings(),
           AppService.SystemInfo(),
         ]);
+        const locale = detectLocale(settings.locale);
+        setLocale(locale);
+        AppService.SetLocale(locale).catch(() => {});
         playerName = settings.playerName ?? "";
         savedPlayerName = playerName;
         systemInfo = sys;
@@ -356,49 +370,60 @@
   <header class="topbar">
     <h1 class="brand">zlauncher</h1>
 
-    <div class="player-box">
-      <div class="player-input-row">
-        <label for="player-name">Jogador</label>
-        <input
-          id="player-name"
-          type="text"
-          bind:value={playerName}
-          placeholder="Seu nome"
-          maxlength="16"
-          autocomplete="off"
-          class:highlight={playerEmpty}
-          class:invalid={playerError !== ""}
-          onblur={() => void savePlayerName()}
-          onkeydown={(e) => {
-            if (e.key === "Enter") {
-              (e.currentTarget as HTMLInputElement).blur();
-            }
-          }}
-        />
+    <div class="topbar-right">
+      <select
+        class="locale-select"
+        aria-label={t("Idioma")}
+        value={getLocale()}
+        onchange={handleLocaleChange}
+      >
+        <option value="pt-BR">Português (Brasil)</option>
+        <option value="en-US">English (US)</option>
+      </select>
+      <div class="player-box">
+        <div class="player-input-row">
+          <label for="player-name">{t("Jogador")}</label>
+          <input
+            id="player-name"
+            type="text"
+            bind:value={playerName}
+            placeholder={t("Seu nome")}
+            maxlength="16"
+            autocomplete="off"
+            class:highlight={playerEmpty}
+            class:invalid={playerError !== ""}
+            onblur={() => void savePlayerName()}
+            onkeydown={(e) => {
+              if (e.key === "Enter") {
+                (e.currentTarget as HTMLInputElement).blur();
+              }
+            }}
+          />
+        </div>
+        {#if playerError}
+          <span class="player-error">{playerError}</span>
+        {:else if playerEmpty}
+          <span class="player-hint">{t("Digite seu nome para jogar")}</span>
+        {/if}
       </div>
-      {#if playerError}
-        <span class="player-error">{playerError}</span>
-      {:else if playerEmpty}
-        <span class="player-hint">Digite seu nome para jogar</span>
-      {/if}
     </div>
   </header>
 
   {#if crashBanner}
     <div class="banner banner-error" role="alert">
-      <span class="banner-text">O jogo fechou com erro</span>
+      <span class="banner-text">{t("O jogo fechou com erro")}</span>
       <div class="banner-actions">
         <button
           type="button"
           class="btn btn-sm"
           onclick={() => void handleOpenLog(crashBanner!.id)}
         >
-          Ver log
+          {t("Ver log")}
         </button>
         <button
           type="button"
           class="icon-close"
-          aria-label="Fechar aviso"
+          aria-label={t("Fechar aviso")}
           onclick={() => (crashBanner = null)}
         >
           ×
@@ -419,7 +444,7 @@
       <button
         type="button"
         class="icon-close"
-        aria-label="Fechar mensagem"
+        aria-label={t("Fechar mensagem")}
         onclick={() => (notice = null)}
       >
         ×
@@ -429,13 +454,13 @@
 
   <main class="content">
     {#if loading}
-      <div class="empty-state">Carregando…</div>
+      <div class="empty-state">{t("Carregando…")}</div>
     {:else if instances.length === 0}
       <div class="empty-state">
-        Nenhuma instância ainda. Crie uma nova ou importe um arquivo .zip.
+        {t("Nenhuma instância ainda. Crie uma nova ou importe um arquivo .zip.")}
       </div>
     {:else}
-      <ul class="instance-list" role="listbox" aria-label="Instâncias">
+      <ul class="instance-list" role="listbox" aria-label={t("Instâncias")}>
         {#each instances as inst (inst.id)}
           {@const isSelected = inst.id === selectedId}
           {@const isPreparing = Boolean(preparing[inst.id])}
@@ -456,9 +481,9 @@
                 <span class="instance-meta">{subtitle(inst)}</span>
               </span>
               {#if inst.running}
-                <span class="badge badge-running">Jogando</span>
+                <span class="badge badge-running">{t("Jogando")}</span>
               {:else if isPreparing}
-                <span class="badge badge-prep">Preparando</span>
+                <span class="badge badge-prep">{t("Preparando")}</span>
               {/if}
             </button>
 
@@ -466,7 +491,7 @@
               <button
                 type="button"
                 class="menu-btn"
-                aria-label={`Opções de ${inst.name}`}
+                aria-label={t("Opções de {name}", { name: inst.name })}
                 aria-expanded={openMenuId === inst.id}
                 onclick={(e) => {
                   e.stopPropagation();
@@ -494,14 +519,14 @@
                       instanceModal = { mode: "edit", instance: inst };
                     }}
                   >
-                    Editar
+                    {t("Editar")}
                   </button>
                   <button
                     type="button"
                     role="menuitem"
                     onclick={() => void handleDuplicate(inst)}
                   >
-                    Duplicar
+                    {t("Duplicar")}
                   </button>
                   <button
                     type="button"
@@ -511,7 +536,7 @@
                       exportTarget = inst;
                     }}
                   >
-                    Exportar
+                    {t("Exportar")}
                   </button>
                   <button
                     type="button"
@@ -521,7 +546,7 @@
                       copyWorldSource = inst;
                     }}
                   >
-                    Copiar mundo…
+                    {t("Copiar mundo…")}
                   </button>
                   {#if inst.loaderType === "fabric"}
                     <button
@@ -532,7 +557,7 @@
                         modsTarget = inst;
                       }}
                     >
-                      Mods…
+                      {t("Mods…")}
                     </button>
                   {/if}
                   <button
@@ -540,7 +565,7 @@
                     role="menuitem"
                     onclick={() => void handleOpenDir(inst)}
                   >
-                    Abrir pasta
+                    {t("Abrir pasta")}
                   </button>
                   {#if inst.running}
                     <div class="dropdown-sep"></div>
@@ -550,7 +575,7 @@
                       class="menu-warn"
                       onclick={() => void handleForceStop(inst)}
                     >
-                      Forçar fechar
+                      {t("Forçar fechar")}
                     </button>
                   {/if}
                   <div class="dropdown-sep"></div>
@@ -564,7 +589,7 @@
                       deleteTarget = inst;
                     }}
                   >
-                    Excluir
+                    {t("Excluir")}
                   </button>
                 </div>
               {/if}
@@ -580,7 +605,7 @@
         class="btn"
         onclick={() => (instanceModal = { mode: "create", instance: null })}
       >
-        + Nova instância
+        {t("+ Nova instância")}
       </button>
       <button
         type="button"
@@ -588,7 +613,7 @@
         disabled={importing}
         onclick={() => void handleImport()}
       >
-        {importing ? importLabel : "Importar"}
+        {importing ? importLabel : t("Importar")}
       </button>
     </div>
   </main>
@@ -599,7 +624,7 @@
         <div class="progress-meta">
           <span class="progress-label">{phaseLabel(selectedProgress)}</span>
           <button type="button" class="btn btn-sm" onclick={() => void handleCancelPrepare()}>
-            Cancelar
+            {t("Cancelar")}
           </button>
         </div>
         <div class="progress-track" role="progressbar" aria-valuenow={progressPercent(selectedProgress)} aria-valuemin="0" aria-valuemax="100">
@@ -612,7 +637,7 @@
       </div>
     {:else if selectedInstance?.running}
       <button type="button" class="btn play-btn playing" disabled>
-        Jogando…
+        {t("Jogando…")}
       </button>
     {:else}
       <button
@@ -621,7 +646,7 @@
         disabled={!canPlay}
         onclick={() => void handlePlay()}
       >
-        JOGAR
+        {t("JOGAR")}
       </button>
     {/if}
   </footer>
@@ -647,7 +672,7 @@
     onexported={() => {
       const exportedName = exportTarget?.name ?? "";
       exportTarget = null;
-      showNotice("info", `Instância “${exportedName}” exportada.`);
+      showNotice("info", t("Instância “{name}” exportada.", { name: exportedName }));
     }}
   />
 {/if}
@@ -659,7 +684,10 @@
     onclose={() => (copyWorldSource = null)}
     oncopied={(worldName, target) => {
       copyWorldSource = null;
-      showNotice("info", `Mundo “${worldName}” copiado para “${target.name}”.`);
+      showNotice(
+      "info",
+      t("Mundo “{world}” copiado para “{target}”.", { world: worldName, target: target.name }),
+    );
     }}
   />
 {/if}
@@ -677,16 +705,16 @@
     }}
   >
     <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title">
-      <h2 id="delete-title">Excluir instância</h2>
+      <h2 id="delete-title">{t("Excluir instância")}</h2>
       <p class="delete-msg">
-        Excluir {deleteTarget.name}? Isso apaga mundos e mods desta instância.
+        {t("Excluir {name}? Isso apaga mundos e mods desta instância.", { name: deleteTarget.name })}
       </p>
       <div class="modal-actions">
         <button type="button" class="btn" onclick={() => (deleteTarget = null)}>
-          Cancelar
+          {t("Cancelar")}
         </button>
         <button type="button" class="btn btn-danger" onclick={() => void confirmDelete()}>
-          Excluir
+          {t("Excluir")}
         </button>
       </div>
     </div>
@@ -708,6 +736,18 @@
     padding: 14px 18px;
     border-bottom: 1px solid var(--border);
     background: var(--surface);
+  }
+
+  .topbar-right {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+  }
+
+  .locale-select {
+    width: auto;
+    padding: 5px 9px;
+    font-size: 13px;
   }
 
   .brand {

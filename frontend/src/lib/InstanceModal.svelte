@@ -10,6 +10,7 @@
   } from "../../bindings/zlauncher/internal/app/models.js";
   import type { LoaderVersion } from "../../bindings/zlauncher/internal/meta/models.js";
   import type { SearchHit } from "../../bindings/zlauncher/internal/modrinth/models.js";
+  import { getLocale, t } from "./i18n.svelte";
 
   interface Props {
     mode: "create" | "edit";
@@ -47,7 +48,9 @@
   let progress = $state<{ done: number; total: number } | null>(null);
   let stopProgress: (() => void) | null = null;
   const installLabel = $derived(
-    progress && progress.total > 0 ? `Instalando… ${progress.done}/${progress.total}` : "Instalando…",
+    progress && progress.total > 0
+      ? t("Instalando… {done}/{total}", { done: progress.done, total: progress.total })
+      : t("Instalando…"),
   );
 
   let mcReqSeq = 0;
@@ -61,7 +64,7 @@
   function errorText(err: unknown): string {
     if (err instanceof Error) return err.message;
     if (typeof err === "string") return err;
-    return "Ocorreu um erro inesperado.";
+    return t("Ocorreu um erro inesperado.");
   }
 
   async function loadMinecraftVersions(loader: "vanilla" | "fabric", preserveCurrent: boolean) {
@@ -227,11 +230,11 @@
     }
     const trimmedName = name.trim();
     if (!trimmedName) {
-      errorMsg = "Informe um nome para a instância.";
+      errorMsg = t("Informe um nome para a instância.");
       return;
     }
     if (!mcVersion) {
-      errorMsg = "Selecione uma versão do Minecraft.";
+      errorMsg = t("Selecione uma versão do Minecraft.");
       return;
     }
 
@@ -281,17 +284,17 @@
 >
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="instance-modal-title">
     <h2 id="instance-modal-title">
-      {mode === "edit" ? "Editar instância" : "Nova instância"}
+      {mode === "edit" ? t("Editar instância") : t("Nova instância")}
     </h2>
 
     <form onsubmit={handleSubmit}>
       <div class="field">
-        <label for="inst-name">Nome</label>
+        <label for="inst-name">{t("Nome")}</label>
         <input
           id="inst-name"
           type="text"
           bind:value={name}
-          placeholder={modpack ? "Vazio: usa o nome do modpack" : "Ex.: Survival com amigos"}
+          placeholder={modpack ? t("Vazio: usa o nome do modpack") : t("Ex.: Survival com amigos")}
           autocomplete="off"
           required={!modpack}
         />
@@ -299,11 +302,11 @@
 
       {#if mode === "edit"}
       <div class="field">
-        <span class="field-label">Versão</span>
+        <span class="field-label">{t("Versão")}</span>
         <p class="fixed-value">
           {loaderType === "fabric" ? "Fabric" : "Vanilla"} {mcVersion}
         </p>
-        <p class="fixed-hint">A versão não pode ser alterada depois de criar a instância.</p>
+        <p class="fixed-hint">{t("A versão não pode ser alterada depois de criar a instância.")}</p>
       </div>
       {:else}
       <div class="field">
@@ -331,20 +334,20 @@
 
       {#if modpack}
       <div class="field">
-        <label for="inst-modpack-query">Buscar modpack no Modrinth</label>
+        <label for="inst-modpack-query">{t("Buscar modpack no Modrinth")}</label>
         <input
           id="inst-modpack-query"
           type="search"
-          placeholder="Nome do modpack"
+          placeholder={t("Nome do modpack")}
           bind:value={query}
           disabled={saving}
         />
       </div>
 
       {#if searching}
-        <p class="hint">Buscando…</p>
+        <p class="hint">{t("Buscando…")}</p>
       {:else if query.trim() && hits.length === 0}
-        <p class="hint">Nenhum resultado.</p>
+        <p class="hint">{t("Nenhum resultado.")}</p>
       {:else}
         <ul class="results">
           {#each hits as hit (hit.project_id)}
@@ -364,7 +367,7 @@
                 <span class="info">
                   <span class="title">{hit.title}</span>
                   <span class="desc">{hit.description}</span>
-                  <span class="sub">{hit.downloads.toLocaleString("pt-BR")} downloads</span>
+                  <span class="sub">{t("{count} downloads", { count: hit.downloads.toLocaleString(getLocale()) })}</span>
                 </span>
               </button>
             </li>
@@ -373,7 +376,7 @@
       {/if}
       {:else}
       <div class="field">
-        <label for="inst-mc">Versão</label>
+        <label for="inst-mc">{t("Versão")}</label>
         <select
           id="inst-mc"
           value={mcVersion}
@@ -381,9 +384,9 @@
           disabled={loadingMc || mcVersions.length === 0}
         >
           {#if loadingMc}
-            <option value="">Carregando versões…</option>
+            <option value="">{t("Carregando versões…")}</option>
           {:else if mcVersions.length === 0}
-            <option value="">Nenhuma versão disponível</option>
+            <option value="">{t("Nenhuma versão disponível")}</option>
           {:else}
             {#each mcVersions as ver}
               <option value={ver}>{ver}</option>
@@ -403,23 +406,23 @@
           aria-expanded={showAdvanced}
         >
           <span class="chevron">{showAdvanced ? "▾" : "▸"}</span>
-          <span>Avançado</span>
+          <span>{t("Avançado")}</span>
         </button>
 
         {#if showAdvanced}
           <div class="advanced-body">
             {#if loaderType === "fabric"}
               <div class="field">
-                <label for="inst-loader-ver">Versão do loader (Fabric)</label>
+                <label for="inst-loader-ver">{t("Versão do loader (Fabric)")}</label>
                 <select
                   id="inst-loader-ver"
                   bind:value={loaderVersion}
                   disabled={loadingLoaders || loaderVersions.length === 0}
                 >
                   {#if loadingLoaders}
-                    <option value="">Carregando…</option>
+                    <option value="">{t("Carregando…")}</option>
                   {:else if loaderVersions.length === 0}
-                    <option value="">Padrão estável</option>
+                    <option value="">{t("Padrão estável")}</option>
                   {:else}
                     {#each loaderVersions as lv}
                       <option value={lv.version}>
@@ -433,7 +436,7 @@
 
             <div class="field">
               <div class="slider-header">
-                <label for="inst-mem">Memória</label>
+                <label for="inst-mem">{t("Memória")}</label>
                 <span class="mem-value">
                   {memoryMB} MB ({(memoryMB / 1024).toFixed(1)} GB)
                 </span>
@@ -453,7 +456,7 @@
             </div>
 
             <div class="field">
-              <label for="inst-jvm">Argumentos JVM extras (um por linha)</label>
+              <label for="inst-jvm">{t("Argumentos JVM extras (um por linha)")}</label>
               <textarea
                 id="inst-jvm"
                 rows="3"
@@ -472,7 +475,7 @@
 
       <div class="modal-actions">
         <button type="button" class="btn" onclick={onclose} disabled={saving}>
-          Cancelar
+          {t("Cancelar")}
         </button>
         <button
           type="submit"
@@ -480,11 +483,11 @@
           disabled={saving || (modpack ? !selected : loadingMc || !mcVersion)}
         >
           {#if saving}
-            {modpack ? installLabel : "Salvando…"}
+            {modpack ? installLabel : t("Salvando…")}
           {:else if mode === "edit"}
-            Salvar
+            {t("Salvar")}
           {:else}
-            {modpack ? "Instalar" : "Criar"}
+            {modpack ? t("Instalar") : t("Criar")}
           {/if}
         </button>
       </div>

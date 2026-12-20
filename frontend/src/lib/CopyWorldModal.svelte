@@ -2,6 +2,7 @@
   import { onMount } from "svelte";
   import * as AppService from "../../bindings/zlauncher/internal/app/app.js";
   import type { InstanceView } from "../../bindings/zlauncher/internal/app/models.js";
+  import { t } from "./i18n.svelte";
 
   interface Props {
     instance: InstanceView;
@@ -23,14 +24,14 @@
 
   function label(inst: InstanceView): string {
     const loader = inst.loaderType === "fabric" ? "Fabric" : "Vanilla";
-    const self = inst.id === instance.id ? " (esta instância)" : "";
+    const self = inst.id === instance.id ? ` (${t("esta instância")})` : "";
     return `${inst.name} — ${loader} ${inst.minecraftVersion}${self}`;
   }
 
   function errorText(err: unknown): string {
     if (err instanceof Error) return err.message;
     if (typeof err === "string") return err;
-    return "Não foi possível copiar o mundo.";
+    return t("Não foi possível copiar o mundo.");
   }
 
   onMount(async () => {
@@ -74,15 +75,15 @@
   }}
 >
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="copy-world-title">
-    <h2 id="copy-world-title">Copiar mundo de “{instance.name}”</h2>
+    <h2 id="copy-world-title">{t("Copiar mundo de “{name}”", { name: instance.name })}</h2>
 
     {#if loading}
-      <p class="hint">Carregando mundos…</p>
+      <p class="hint">{t("Carregando mundos…")}</p>
     {:else if worlds.length === 0}
-      <p class="hint">Esta instância ainda não tem mundos.</p>
+      <p class="hint">{t("Esta instância ainda não tem mundos.")}</p>
     {:else}
       <div class="field">
-        <label for="cw-world">Mundo</label>
+        <label for="cw-world">{t("Mundo")}</label>
         <select id="cw-world" bind:value={world} disabled={copying}>
           {#each worlds as w}
             <option value={w}>{w}</option>
@@ -91,7 +92,7 @@
       </div>
 
       <div class="field">
-        <label for="cw-target">Copiar para</label>
+        <label for="cw-target">{t("Copiar para")}</label>
         <select id="cw-target" bind:value={targetId} disabled={copying}>
           {#each instances as inst}
             <option value={inst.id}>{label(inst)}</option>
@@ -100,9 +101,9 @@
       </div>
 
       <ul class="warnings">
-        <li>O mundo original não é alterado; é feita uma cópia.</li>
-        <li>Não copie para uma versão <strong>mais antiga</strong> do Minecraft: o mundo pode corromper.</li>
-        <li>Se o destino não tiver os mesmos mods, blocos e itens desses mods somem da cópia.</li>
+        <li>{t("O mundo original não é alterado; é feita uma cópia.")}</li>
+        <li>{t("Não copie para uma versão ")}<strong>{t("mais antiga")}</strong>{t(" do Minecraft: o mundo pode corromper.")}</li>
+        <li>{t("Se o destino não tiver os mesmos mods, blocos e itens desses mods somem da cópia.")}</li>
       </ul>
     {/if}
 
@@ -112,7 +113,7 @@
 
     <div class="modal-actions">
       <button type="button" class="btn" onclick={onclose} disabled={copying}>
-        Cancelar
+        {t("Cancelar")}
       </button>
       <button
         type="button"
@@ -120,7 +121,7 @@
         onclick={handleCopy}
         disabled={copying || !world || !target}
       >
-        {copying ? "Copiando…" : "Copiar"}
+        {copying ? t("Copiando…") : t("Copiar")}
       </button>
     </div>
   </div>

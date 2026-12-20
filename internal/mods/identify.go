@@ -9,6 +9,16 @@ import (
 // Identify fills ProjectID, Title, IconURL and VersionNumber from the cache, then asks Modrinth
 // for the rest in one batch. Any Modrinth error leaves the cache-only result in place.
 func Identify(ctx context.Context, c *modrinth.Client, cache *Cache, list []Mod) []Mod {
+	out, _ := identify(ctx, c, cache, list)
+	return out
+}
+
+// IdentifyStrict is Identify, but returns the Modrinth error instead of a partial result.
+func IdentifyStrict(ctx context.Context, c *modrinth.Client, cache *Cache, list []Mod) ([]Mod, error) {
+	return identify(ctx, c, cache, list)
+}
+
+func identify(ctx context.Context, c *modrinth.Client, cache *Cache, list []Mod) ([]Mod, error) {
 	out := make([]Mod, len(list))
 	copy(out, list)
 
@@ -16,17 +26,17 @@ func Identify(ctx context.Context, c *modrinth.Client, cache *Cache, list []Mod)
 	for i := range out {
 		if info, ok := cache.Get(out[i].SHA1); ok {
 			applyInfo(&out[i], info)
-		} else {
+		} else if out[i].SHA1 != "" {
 			missing = append(missing, out[i].SHA1)
 		}
 	}
 	if len(missing) == 0 {
-		return out
+		return out, nil
 	}
 
 	versions, err := c.VersionsByHashes(ctx, missing)
 	if err != nil {
-		return out
+		return out, err
 	}
 	var projectIDs []string
 	seen := map[string]bool{}
@@ -38,7 +48,7 @@ func Identify(ctx context.Context, c *modrinth.Client, cache *Cache, list []Mod)
 	}
 	projects, err := c.Projects(ctx, projectIDs)
 	if err != nil {
-		return out
+		return out, err
 	}
 	titles := map[string]modrinth.Project{}
 	for _, p := range projects {
@@ -55,7 +65,7 @@ func Identify(ctx context.Context, c *modrinth.Client, cache *Cache, list []Mod)
 		_ = cache.Put(out[i].SHA1, info) // cache is best effort
 		applyInfo(&out[i], info)
 	}
-	return out
+	return out, nil
 }
 
 func applyInfo(m *Mod, info Info) {

@@ -293,3 +293,19 @@ func TestCancel(t *testing.T) {
 		t.Fatalf("cancel took %v, want fast return", elapsed)
 	}
 }
+
+func TestOversizedBodyFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("0123456789"))
+	}))
+	defer srv.Close()
+
+	dest := filepath.Join(t.TempDir(), "big.bin")
+	err := testDownloader(srv).Run(context.Background(), []Item{{URL: srv.URL + "/big.bin", Dest: dest, Size: 4}}, nil)
+	if err == nil {
+		t.Fatal("want error when body exceeds Item.Size")
+	}
+	if _, statErr := os.Stat(dest); !os.IsNotExist(statErr) {
+		t.Fatal("Dest should not exist after oversized body")
+	}
+}

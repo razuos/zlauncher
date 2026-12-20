@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -25,6 +26,20 @@ const (
 
 var mrpackHosts = []string{"cdn.modrinth.com", "github.com", "raw.githubusercontent.com", "gitlab.com"}
 
+// mrpackRedirectHosts are mrpackHosts plus the hosts GitHub releases redirect to; they are never valid initial URLs.
+var mrpackRedirectHosts = append([]string{"objects.githubusercontent.com", "release-assets.githubusercontent.com"}, mrpackHosts...)
+
+// mrpackCheckRedirect keeps pack downloads on https and on the allowlist across redirects.
+func mrpackCheckRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("redirecionamentos demais")
+	}
+	if req.URL.Scheme != "https" || !slices.Contains(mrpackRedirectHosts, req.URL.Hostname()) {
+		return fmt.Errorf("redirecionamento não permitido: %s", req.URL.Host)
+	}
+	return nil
+}
+
 // ErrMrpackDownload wraps a failure fetching the pack's files, so the caller can map it to a user message.
 var ErrMrpackDownload = errors.New("falha ao baixar arquivos do modpack")
 
@@ -36,6 +51,7 @@ type MrpackImportOptions struct {
 
 type mrpackFetch struct {
 	url, sha1, rel string
+	size           int64
 }
 
 // IsMrpack reports whether the zip has modrinth.index.json at its root.
@@ -74,6 +90,8 @@ func ImportMrpack(ctx context.Context, s *instance.Store, zipPath string, opt Mr
 	}
 
 	var fetches []mrpackFetch
+	var totalSize int64
+	seen := map[string]bool{}
 	for _, f := range idx.Files {
 		if f.Env != nil && f.Env.Client == "unsupported" {
 			continue
@@ -90,7 +108,21 @@ func ImportMrpack(ctx context.Context, s *instance.Store, zipPath string, opt Mr
 		if sha == "" {
 			return nil, errors.New("arquivo inválido: hash sha1 ausente")
 		}
-		fetches = append(fetches, mrpackFetch{url: u, sha1: sha, rel: rel})
+		if f.FileSize <= 0 {
+			return nil, errors.New("arquivo inválido: tamanho de arquivo ausente")
+		}
+		if f.FileSize > MaxUncompressed {
+			return nil, errors.New("arquivo inválido: arquivo grande demais")
+		}
+		totalSize += f.FileSize
+		if totalSize > MaxUncompressed {
+			return nil, errors.New("arquivo inválido: tamanho total grande demais")
+		}
+		if seen[rel] {
+			return nil, errors.New("arquivo inválido: caminho repetido")
+		}
+		seen[rel] = true
+		fetches = append(fetches, mrpackFetch{url: u, sha1: sha, rel: rel, size: f.FileSize})
 	}
 
 	var base, client []zipEntry
@@ -145,13 +177,13 @@ func ImportMrpack(ctx context.Context, s *instance.Store, zipPath string, opt Mr
 		if !isWithinDir(gameDir, dest) {
 			return nil, errors.New("arquivo inválido: caminho fora do diretório destino")
 		}
-		items = append(items, download.Item{URL: fe.url, Dest: dest, SHA1: fe.sha1})
+		items = append(items, download.Item{URL: fe.url, Dest: dest, SHA1: fe.sha1, Size: fe.size})
 	}
-	if err := opt.DL.Run(ctx, items, opt.OnProgress); err != nil {
+	if err := opt.DL.WithCheckRedirect(mrpackCheckRedirect).Run(ctx, items, opt.OnProgress); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrMrpackDownload, err)
 	}
 
-	var written int64
+	written := totalSize // downloads and overrides share one budget
 	for _, list := range [][]zipEntry{base, client} {
 		for _, e := range list {
 			dest := filepath.Join(tmpDir, filepath.FromSlash(e.clean))
@@ -242,10 +274,18 @@ func checkMrpackIndex(idx *MrpackIndex, supported func(string) bool) error {
 	if idx.Game != "minecraft" {
 		return fmt.Errorf("arquivo inválido: jogo não suportado: %s", idx.Game)
 	}
+	var unknown []string
 	for dep := range idx.Dependencies {
 		if dep != "minecraft" && dep != "fabric-loader" {
-			return fmt.Errorf("Este modpack usa %s, que o zlauncher não suporta.", dep)
+			unknown = append(unknown, dep)
 		}
+	}
+	if len(unknown) > 0 {
+		slices.Sort(unknown)
+		return fmt.Errorf("Este modpack usa %s, que o zlauncher não suporta.", unknown[0])
+	}
+	if fl, has := idx.Dependencies["fabric-loader"]; has && fl == "" {
+		return errors.New("arquivo inválido: versão do fabric-loader ausente")
 	}
 	mc := idx.Dependencies["minecraft"]
 	if mc == "" {

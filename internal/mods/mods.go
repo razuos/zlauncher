@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -58,7 +59,8 @@ func List(gameDir string) ([]Mod, error) {
 		}
 		sum, err := fileSHA1(filepath.Join(Dir(gameDir), name))
 		if err != nil {
-			return nil, err
+			log.Printf("zlauncher: mods: %v", err) // keep listing; the jar stays unidentified
+			sum = ""
 		}
 		out = append(out, Mod{
 			File:    name,

@@ -4,12 +4,20 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"zlauncher/internal/launch"
+	"zlauncher/internal/modrinth"
+	"zlauncher/internal/mods"
 )
 
 // newModTestApp returns a test app whose Modrinth client points at srv and whose downloads fail fast.
@@ -156,4 +164,56 @@ func TestInstallModEndToEnd(t *testing.T) {
 		}
 	}
 	t.Fatalf("installed mod not listed with ProjectID; got %+v", list)
+}
+
+func TestModrinthErrorClassification(t *testing.T) {
+	generic := "Não foi possível concluir a operação. Veja o log para mais detalhes."
+	for _, err := range []error{
+		errors.New("open /x: permission denied"),
+		errors.New("download u: sha1 mismatch: got a, want b"),
+		errors.New("download u: http status 404"),
+	} {
+		wantErr(t, modrinthError(err), generic)
+	}
+	wantErr(t, modrinthError(&modrinth.StatusError{Code: 500}), "O Modrinth não respondeu. Tente de novo em instantes.")
+	wantErr(t, modrinthError(fmt.Errorf("x: %w", modrinth.ErrNotFound)), "O Modrinth não respondeu. Tente de novo em instantes.")
+	wantErr(t, modrinthError(&url.Error{Op: "Get", URL: "u", Err: errors.New("dial")}), "Sem conexão com o Modrinth")
+	wantErr(t, modrinthError(errors.New("Já existe um arquivo a.jar na pasta de mods")), "Já existe um arquivo a.jar na pasta de mods")
+}
+
+func TestInstallModAbortsWhenIdentifyFails(t *testing.T) {
+	var projectReqs atomic.Int32
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	mux.HandleFunc("/version_files", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+	mux.HandleFunc("/project/", func(w http.ResponseWriter, r *http.Request) { projectReqs.Add(1) })
+
+	a := newModTestApp(t, srv)
+	id := createModInstance(t, a, "fabric")
+	if err := os.MkdirAll(mods.Dir(a.store.GameDir(id)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mods.Dir(a.store.GameDir(id)), "a.jar"), []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	wantErr(t, a.InstallMod(id, "P1"), "O Modrinth não respondeu. Tente de novo em instantes.")
+	if projectReqs.Load() != 0 {
+		t.Fatal("must not plan after a failed identification")
+	}
+}
+
+func TestPlayBlockedWhileModOp(t *testing.T) {
+	srv := httptest.NewServer(http.NewServeMux())
+	defer srv.Close()
+	a := newModTestApp(t, srv)
+	id := createModInstance(t, a, "fabric")
+	if err := a.SetPlayerName("Steve"); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.modOps[id] = true
+	a.mu.Unlock()
+	wantErr(t, a.Play(id), "Aguarde a operação atual terminar")
 }

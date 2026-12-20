@@ -139,3 +139,19 @@ func TestCacheRoundTrip(t *testing.T) {
 		t.Error("Put with invalid sha1 = nil error")
 	}
 }
+
+func TestListKeepsUnhashableJar(t *testing.T) {
+	g := t.TempDir()
+	writeFile(t, filepath.Join(Dir(g), "ok.jar"), "ok")
+	// A symlink to a directory is not IsDir() in ReadDir, but reading it fails.
+	if err := os.Symlink(t.TempDir(), filepath.Join(Dir(g), "bad.jar")); err != nil {
+		t.Skip("symlinks unavailable")
+	}
+	list, err := List(g)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(list) != 2 || list[0].File != "bad.jar" || list[0].SHA1 != "" || list[1].SHA1 != sha1Hex("ok") {
+		t.Fatalf("list = %+v", list)
+	}
+}

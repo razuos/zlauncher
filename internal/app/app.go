@@ -366,7 +366,7 @@ func (a *App) CopyWorld(srcID, world, dstID string) (string, error) {
 
 func (a *App) DeleteInstance(id string) error {
 	a.mu.Lock()
-	busy := a.running[id] != nil || a.preparing[id] != nil
+	busy := a.running[id] != nil || a.preparing[id] != nil || a.modOps[id]
 	a.mu.Unlock()
 	if busy {
 		return errors.New("Não é possível excluir uma instância enquanto ela está aberta")
@@ -461,6 +461,10 @@ func (a *App) Play(id string) error {
 	if a.running[id] != nil || a.preparing[id] != nil {
 		a.mu.Unlock()
 		return errors.New(errAlreadyRunning)
+	}
+	if a.modOps[id] {
+		a.mu.Unlock()
+		return errors.New("Aguarde a operação atual terminar")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.preparing[id] = cancel

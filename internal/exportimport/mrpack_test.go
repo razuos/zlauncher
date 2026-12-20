@@ -541,3 +541,54 @@ func TestMrpackRoundTrip(t *testing.T) {
 		t.Fatalf("round trip mismatch:\n got %v\nwant %v", got, want)
 	}
 }
+
+func TestMrpackCheckRedirect(t *testing.T) {
+	req := func(raw string) *http.Request {
+		u, _ := url.Parse(raw)
+		return &http.Request{URL: u}
+	}
+	for _, ok := range []string{"https://objects.githubusercontent.com/x", "https://release-assets.githubusercontent.com/x", "https://cdn.modrinth.com/x"} {
+		if err := mrpackCheckRedirect(req(ok), nil); err != nil {
+			t.Errorf("%s rejected: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"http://cdn.modrinth.com/x", "https://evil.example.com/x", "https://192.168.0.1/x"} {
+		if err := mrpackCheckRedirect(req(bad), nil); err == nil {
+			t.Errorf("%s accepted", bad)
+		}
+	}
+	if err := mrpackCheckRedirect(req("https://cdn.modrinth.com/x"), make([]*http.Request, 5)); err == nil {
+		t.Error("6th hop accepted")
+	}
+	// githubusercontent hosts are valid only as redirect targets.
+	if _, err := allowedDownload([]string{"https://objects.githubusercontent.com/x"}); err == nil {
+		t.Error("objects.githubusercontent.com accepted as initial URL")
+	}
+}
+
+func TestImportMrpackRedirectOffAllowlist(t *testing.T) {
+	body := "jar-bytes"
+	dl := mrpackDownloader(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example.com/a.jar", http.StatusFound)
+	}))
+	root := t.TempDir()
+	store := &instance.Store{Root: root}
+	pack := buildMrpack(t, indexJSON(t, oneFileIndex(body)), nil)
+	if _, err := ImportMrpack(context.Background(), store, pack, mrpackOpts(dl)); err == nil {
+		t.Fatal("want error for redirect to a non-allowlisted host")
+	}
+	assertNoInstances(t, root)
+}
+
+func TestImportMrpackMissingFileSize(t *testing.T) {
+	idx := oneFileIndex("x")
+	idx.Files[0].FileSize = 0
+	root := t.TempDir()
+	store := &instance.Store{Root: root}
+	pack := buildMrpack(t, indexJSON(t, idx), nil)
+	_, err := ImportMrpack(context.Background(), store, pack, mrpackOpts(&download.Downloader{}))
+	if err == nil || err.Error() != "arquivo inválido: tamanho de arquivo ausente" {
+		t.Fatalf("err = %v", err)
+	}
+	assertNoInstances(t, root)
+}

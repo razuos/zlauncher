@@ -89,11 +89,16 @@ func (a *App) InstallMod(id, projectID string) error {
 	}
 	defer release()
 
-	installed, err := a.ListMods(id)
-	if err != nil {
-		return err
-	}
 	ctx := context.Background()
+	list, err := mods.List(a.store.GameDir(id))
+	if err != nil {
+		return modrinthError(err)
+	}
+	// Planning from a partial identification could install a mod twice, so a failed lookup aborts.
+	installed, err := mods.IdentifyStrict(ctx, a.modrinth, a.modCache, list)
+	if err != nil {
+		return modrinthError(err)
+	}
 	plan, err := mods.PlanInstall(ctx, a.modrinth, projectID, in.MinecraftVersion, installed)
 	if err != nil {
 		return modrinthError(err)
@@ -126,13 +131,12 @@ func (a *App) RemoveMod(id, file string) error {
 	return mods.Remove(a.store.GameDir(id), file)
 }
 
-// modrinthError turns a Modrinth or download failure into a message for the user.
+// modrinthError turns a failure into a message for the user: only network and Modrinth API
+// errors are blamed on Modrinth; everything else is logged and reported generically.
 func modrinthError(err error) error {
 	if err == nil {
 		return nil
 	}
-	log.Printf("zlauncher: modrinth: %v", err)
-
 	var noVersion *mods.NoVersionError
 	if errors.As(err, &noVersion) {
 		return err
@@ -142,10 +146,15 @@ func modrinthError(err error) error {
 		return err
 	}
 
+	var statusErr *modrinth.StatusError
+	if errors.As(err, &statusErr) || errors.Is(err, modrinth.ErrNotFound) {
+		return errors.New("O Modrinth não respondeu. Tente de novo em instantes.")
+	}
 	var urlErr *url.Error
 	var netErr net.Error
 	if errors.As(err, &urlErr) || errors.As(err, &netErr) {
 		return errors.New("Sem conexão com o Modrinth")
 	}
-	return errors.New("O Modrinth não respondeu. Tente de novo em instantes.")
+	log.Printf("zlauncher: %v", err)
+	return errors.New("Não foi possível concluir a operação. Veja o log para mais detalhes.")
 }

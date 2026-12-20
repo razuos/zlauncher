@@ -49,6 +49,18 @@ type Downloader struct {
 	Backoff []time.Duration // nil → {1s, 3s, 9s}
 }
 
+// WithCheckRedirect returns a copy of d whose HTTP client calls check on every redirect.
+func (d *Downloader) WithCheckRedirect(check func(*http.Request, []*http.Request) error) *Downloader {
+	c := *defaultHTTPClient
+	if d.HTTP != nil {
+		c = *d.HTTP
+	}
+	c.CheckRedirect = check
+	nd := *d
+	nd.HTTP = &c
+	return &nd
+}
+
 func (d *Downloader) Run(ctx context.Context, items []Item, onProgress func(Progress)) error {
 	workers := d.Workers
 	if workers <= 0 {
@@ -178,11 +190,19 @@ func fetchOnce(ctx context.Context, client *http.Client, item Item) error {
 		dst = io.MultiWriter(f, h)
 	}
 
-	_, copyErr := io.Copy(dst, resp.Body)
+	var body io.Reader = resp.Body
+	if item.Size > 0 {
+		body = io.LimitReader(resp.Body, item.Size+1) // one extra byte detects an oversized body
+	}
+	n, copyErr := io.Copy(dst, body)
 	closeErr := f.Close()
 	if copyErr != nil {
 		_ = os.Remove(partPath)
 		return copyErr
+	}
+	if item.Size > 0 && n > item.Size {
+		_ = os.Remove(partPath)
+		return fmt.Errorf("body larger than expected size %d", item.Size)
 	}
 	if closeErr != nil {
 		_ = os.Remove(partPath)

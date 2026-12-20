@@ -15,6 +15,7 @@ declare module "@wailsio/runtime" {
             "error": app$0.ErrorEvent;
             "game:exited": app$0.GameExitedEvent;
             "game:started": app$0.GameStartedEvent;
+            "import:progress": app$0.ImportProgressEvent;
             "prepare:progress": app$0.PrepareProgressEvent;
         }
     }

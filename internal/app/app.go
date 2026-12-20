@@ -390,12 +390,49 @@ func (a *App) ExportMrpack(id, destPath string, includeOptions bool) error {
 	return modrinthError(err)
 }
 
+type ImportProgressEvent struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
 func (a *App) ImportInstance(zipPath string) (InstanceView, error) {
-	in, err := exportimport.Import(a.store, zipPath)
+	isMrpack, err := exportimport.IsMrpack(zipPath)
+	if err != nil {
+		return InstanceView{}, err
+	}
+	var in *instance.Instance
+	if isMrpack {
+		in, err = a.importMrpack(zipPath)
+	} else {
+		in, err = exportimport.Import(a.store, zipPath)
+	}
 	if err != nil {
 		return InstanceView{}, err
 	}
 	return a.toView(*in), nil
+}
+
+func (a *App) importMrpack(zipPath string) (*instance.Instance, error) {
+	ctx := context.Background()
+	releases, err := a.launcher.Meta.Releases(ctx)
+	if err != nil {
+		return nil, errors.New(friendlyError(err))
+	}
+	supported := make(map[string]bool, len(releases))
+	for _, r := range releases {
+		supported[r.ID] = true
+	}
+	in, err := exportimport.ImportMrpack(ctx, a.store, zipPath, exportimport.MrpackImportOptions{
+		DL:          a.modDL,
+		SupportedMC: func(mc string) bool { return supported[mc] },
+		OnProgress: func(p download.Progress) {
+			a.emit("import:progress", ImportProgressEvent{Done: p.Done, Total: p.Total})
+		},
+	})
+	if errors.Is(err, exportimport.ErrMrpackDownload) {
+		return nil, modrinthError(err)
+	}
+	return in, err
 }
 
 func (a *App) Play(id string) error {

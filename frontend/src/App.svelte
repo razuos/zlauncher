@@ -59,6 +59,12 @@
   let modsTarget = $state<InstanceView | null>(null);
   let deleteTarget = $state<InstanceView | null>(null);
   let importing = $state(false);
+  let importProgress = $state<{ done: number; total: number } | null>(null);
+  const importLabel = $derived(
+    importProgress && importProgress.total > 0
+      ? `Importando… ${importProgress.done}/${importProgress.total}`
+      : "Importando…",
+  );
 
   const selectedInstance = $derived(instances.find((i) => i.id === selectedId) ?? null);
   const selectedProgress = $derived(selectedId ? (preparing[selectedId] ?? null) : null);
@@ -174,6 +180,7 @@
   async function handleImport() {
     if (importing) return;
     importing = true;
+    importProgress = null;
     try {
       const zipPath = await DialogService.PickImportZip();
       if (!zipPath) return;
@@ -184,6 +191,7 @@
       showNotice("error", errorText(err));
     } finally {
       importing = false;
+      importProgress = null;
     }
   }
 
@@ -260,6 +268,9 @@
       preparing = { ...preparing, [p.id]: p };
     });
 
+    const offImport = Events.On(AppEvents.ImportProgress, (ev: { data?: { done: number; total: number } }) => {
+      if (ev.data) importProgress = ev.data;
+    });
     const offCancelled = Events.On("prepare:cancelled", (ev: { data?: { id?: string } }) => {
       const id = ev.data?.id;
       if (!id) return;
@@ -330,6 +341,7 @@
 
     return () => {
       offProgress();
+      offImport();
       offCancelled();
       offStarted();
       offExited();
@@ -576,7 +588,7 @@
         disabled={importing}
         onclick={() => void handleImport()}
       >
-        {importing ? "Importando…" : "Importar"}
+        {importing ? importLabel : "Importar"}
       </button>
     </div>
   </main>

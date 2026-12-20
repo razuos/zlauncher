@@ -2,6 +2,7 @@ package exportimport
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"crypto/sha512"
@@ -9,14 +10,18 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
+	"zlauncher/internal/download"
 	"zlauncher/internal/instance"
 	"zlauncher/internal/modrinth"
 )
@@ -193,4 +198,346 @@ func keys(m map[string]string) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestAllowedDownload(t *testing.T) {
+	cases := []struct {
+		urls    []string
+		want    string
+		wantErr bool
+	}{
+		{[]string{"https://cdn.modrinth.com/x"}, "https://cdn.modrinth.com/x", false},
+		{[]string{"http://cdn.modrinth.com/x"}, "", true},
+		{[]string{"https://evil.com/x"}, "", true},
+		{[]string{"https://cdn.modrinth.com.evil.com/x"}, "", true},
+		{[]string{"https://evil.com/a", "https://github.com/b"}, "https://github.com/b", false},
+	}
+	for _, tc := range cases {
+		got, err := allowedDownload(tc.urls)
+		if tc.wantErr {
+			if err == nil {
+				t.Errorf("allowedDownload(%v) = %q, want error", tc.urls, got)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("allowedDownload(%v) = %q, %v; want %q", tc.urls, got, err, tc.want)
+		}
+	}
+}
+
+// rewriteTransport sends every request to the local test server, keeping the path.
+type rewriteTransport struct{ target *url.URL }
+
+func (rt rewriteTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.URL.Scheme = rt.target.Scheme
+	r.URL.Host = rt.target.Host
+	r.Host = rt.target.Host
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func mrpackDownloader(t *testing.T, h http.Handler) *download.Downloader {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	target, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &download.Downloader{
+		HTTP:    &http.Client{Transport: rewriteTransport{target: target}},
+		Backoff: []time.Duration{},
+	}
+}
+
+func mrpackOpts(dl *download.Downloader) MrpackImportOptions {
+	return MrpackImportOptions{DL: dl, SupportedMC: func(mc string) bool { return mc == "26.4" }}
+}
+
+func indexJSON(t *testing.T, idx MrpackIndex) string {
+	t.Helper()
+	b, err := json.Marshal(idx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// buildMrpack writes a .mrpack with the given raw index and extra zip entries.
+func buildMrpack(t *testing.T, index string, entries map[string]string) string {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	all := map[string]string{"modrinth.index.json": index}
+	for name, body := range entries {
+		all[name] = body
+	}
+	for name, body := range all {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(t.TempDir(), "pack.mrpack")
+	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func assertNoInstances(t *testing.T, root string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(root, "instances"))
+	if err == nil && len(entries) > 0 {
+		t.Fatalf("instances dir must be empty after failure, got %d entries", len(entries))
+	}
+}
+
+func oneFileIndex(body string) MrpackIndex {
+	return MrpackIndex{
+		FormatVersion: 1,
+		Game:          "minecraft",
+		Name:          "Pack Teste",
+		Dependencies:  map[string]string{"minecraft": "26.4", "fabric-loader": "0.20.1"},
+		Files: []MrpackFile{{
+			Path:      "mods/a.jar",
+			Hashes:    map[string]string{"sha1": sha1Hex([]byte(body))},
+			Downloads: []string{"https://cdn.modrinth.com/data/a.jar"},
+			FileSize:  int64(len(body)),
+		}},
+	}
+}
+
+func TestIsMrpack(t *testing.T) {
+	pack := buildMrpack(t, "{}", nil)
+	ok, err := IsMrpack(pack)
+	if err != nil || !ok {
+		t.Fatalf("IsMrpack(pack) = %v, %v; want true", ok, err)
+	}
+	plain := filepath.Join(t.TempDir(), "plain.zip")
+	if err := os.WriteFile(plain, buildZipBytes(t, map[string]string{"zlauncher-instance.json": "{}"}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ok, err = IsMrpack(plain)
+	if err != nil || ok {
+		t.Fatalf("IsMrpack(plain) = %v, %v; want false", ok, err)
+	}
+}
+
+func buildZipBytes(t *testing.T, entries map[string]string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestImportMrpackHappyPath(t *testing.T) {
+	modBody := "mod-bytes"
+	pack := buildMrpack(t, indexJSON(t, oneFileIndex(modBody)), map[string]string{
+		"overrides/config/c.toml":        "base",
+		"client-overrides/config/c.toml": "client",
+	})
+
+	root := t.TempDir()
+	store := &instance.Store{Root: root}
+	dl := mrpackDownloader(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, modBody)
+	}))
+	in, err := ImportMrpack(context.Background(), store, pack, mrpackOpts(dl))
+	if err != nil {
+		t.Fatalf("ImportMrpack: %v", err)
+	}
+	if in.Name != "Pack Teste" || in.MinecraftVersion != "26.4" || in.Loader.Type != "fabric" || in.Loader.Version != "0.20.1" {
+		t.Fatalf("instance = %+v", in)
+	}
+	gameDir := store.GameDir(in.ID)
+	if got := readFileStr(t, filepath.Join(gameDir, "mods", "a.jar")); got != modBody {
+		t.Errorf("mods/a.jar = %q, want %q", got, modBody)
+	}
+	if got := readFileStr(t, filepath.Join(gameDir, "config", "c.toml")); got != "client" {
+		t.Errorf("config/c.toml = %q, want client-overrides to win", got)
+	}
+	if _, err := os.Stat(filepath.Join(store.Dir(in.ID), "instance.json")); err != nil {
+		t.Errorf("instance.json missing: %v", err)
+	}
+}
+
+func TestImportMrpackRejects(t *testing.T) {
+	cases := []struct {
+		name    string
+		mutate  func(*MrpackIndex)
+		raw     string
+		entries map[string]string
+		want    string
+	}{
+		{name: "parent traversal", mutate: func(i *MrpackIndex) { i.Files[0].Path = "../x.jar" }, want: "caminho fora do diretório destino"},
+		{name: "absolute path", mutate: func(i *MrpackIndex) { i.Files[0].Path = "/abs.jar" }, want: "caminho absoluto não é permitido"},
+		{name: "drive path", mutate: func(i *MrpackIndex) { i.Files[0].Path = "C:/x.jar" }, want: "caminho absoluto não é permitido"},
+		{name: "forge loader", mutate: func(i *MrpackIndex) { i.Dependencies["forge"] = "1" }, want: "Este modpack usa forge, que o zlauncher não suporta."},
+		{name: "unsupported minecraft", mutate: func(i *MrpackIndex) { i.Dependencies["minecraft"] = "1.20.1" }, want: "Versão do Minecraft não suportada: 1.20.1"},
+		{name: "foreign host", mutate: func(i *MrpackIndex) { i.Files[0].Downloads = []string{"https://evil.com/a.jar"} }, want: "arquivo inválido: download de origem não permitida"},
+		{name: "malformed index", raw: "{not json", want: "arquivo inválido: modrinth.index.json corrompido"},
+		{name: "oversized index", raw: strings.Repeat(" ", 16<<20+1), want: "arquivo inválido: modrinth.index.json corrompido"},
+		{name: "unknown top-level entry", entries: map[string]string{"other/x.txt": "x"}, want: "arquivo inválido: entrada não permitida: other/x.txt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			idx := oneFileIndex("body")
+			if tc.mutate != nil {
+				tc.mutate(&idx)
+			}
+			raw := tc.raw
+			if raw == "" {
+				raw = indexJSON(t, idx)
+			}
+			pack := buildMrpack(t, raw, tc.entries)
+			root := t.TempDir()
+			store := &instance.Store{Root: root}
+			dl := mrpackDownloader(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				t.Errorf("unexpected download %s", r.URL)
+			}))
+			_, err := ImportMrpack(context.Background(), store, pack, mrpackOpts(dl))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want containing %q", err, tc.want)
+			}
+			assertNoInstances(t, root)
+		})
+	}
+}
+
+func TestImportMrpackSkipsClientUnsupported(t *testing.T) {
+	idx := MrpackIndex{
+		FormatVersion: 1,
+		Game:          "minecraft",
+		Name:          "Server Only",
+		Dependencies:  map[string]string{"minecraft": "26.4"},
+		Files: []MrpackFile{{
+			Path: "mods/server.jar",
+			Env:  &MrpackEnv{Client: "unsupported", Server: "required"},
+		}},
+	}
+	pack := buildMrpack(t, indexJSON(t, idx), nil)
+	root := t.TempDir()
+	store := &instance.Store{Root: root}
+	dl := mrpackDownloader(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unsupported file must not be downloaded: %s", r.URL)
+	}))
+	in, err := ImportMrpack(context.Background(), store, pack, mrpackOpts(dl))
+	if err != nil {
+		t.Fatalf("ImportMrpack: %v", err)
+	}
+	if in.Loader.Type != "vanilla" {
+		t.Errorf("loader = %+v, want vanilla", in.Loader)
+	}
+	if _, err := os.Stat(filepath.Join(store.GameDir(in.ID), "mods", "server.jar")); !os.IsNotExist(err) {
+		t.Errorf("server.jar must not be installed, stat err = %v", err)
+	}
+}
+
+func TestImportMrpackDownloadFailureCleansUp(t *testing.T) {
+	pack := buildMrpack(t, indexJSON(t, oneFileIndex("body")), nil)
+	root := t.TempDir()
+	store := &instance.Store{Root: root}
+	dl := mrpackDownloader(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "boom", http.StatusInternalServerError)
+	}))
+	_, err := ImportMrpack(context.Background(), store, pack, mrpackOpts(dl))
+	if !errors.Is(err, ErrMrpackDownload) {
+		t.Fatalf("err = %v, want ErrMrpackDownload", err)
+	}
+	assertNoInstances(t, root)
+}
+
+func modsAndConfig(t *testing.T, gameDir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for _, sub := range []string{"mods", "config"} {
+		_ = filepath.WalkDir(filepath.Join(gameDir, sub), func(p string, d fs.DirEntry, err error) error {
+			if err != nil || d.IsDir() {
+				return err
+			}
+			rel, _ := filepath.Rel(gameDir, p)
+			out[filepath.ToSlash(rel)] = readFileStr(t, p)
+			return nil
+		})
+	}
+	return out
+}
+
+func TestMrpackRoundTrip(t *testing.T) {
+	store := &instance.Store{Root: t.TempDir()}
+	in, err := store.Create(instance.Instance{
+		Name:             "Survival",
+		MinecraftVersion: "26.4",
+		Loader:           instance.Loader{Type: "fabric", Version: "0.20.1"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gameDir := store.GameDir(in.ID)
+	knownBody := "known-jar-bytes"
+	writeFile(t, filepath.Join(gameDir, "mods", "known.jar"), knownBody)
+	writeFile(t, filepath.Join(gameDir, "mods", "manual.jar"), "manual-jar")
+	writeFile(t, filepath.Join(gameDir, "config", "a.toml"), "x = 1\n")
+
+	mr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/version_files" {
+			http.NotFound(w, r)
+			return
+		}
+		resp := map[string]modrinth.Version{
+			sha1Hex([]byte(knownBody)): {
+				ProjectID: "X",
+				Files: []modrinth.File{{
+					URL:      "https://cdn.modrinth.com/data/X/known.jar",
+					Filename: "known.jar",
+					Hashes:   modrinth.Hashes{SHA1: sha1Hex([]byte(knownBody))},
+				}},
+			},
+		}
+		_ = json.NewEncoder(w).Encode(resp)
+	}))
+	defer mr.Close()
+	c := modrinth.New("zlauncher/test")
+	c.BaseURL = mr.URL
+
+	pack := filepath.Join(t.TempDir(), "pack.mrpack")
+	if err := ExportMrpack(context.Background(), store, in.ID, false, c, pack); err != nil {
+		t.Fatalf("ExportMrpack: %v", err)
+	}
+
+	store2 := &instance.Store{Root: t.TempDir()}
+	dl := mrpackDownloader(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, knownBody)
+	}))
+	imp, err := ImportMrpack(context.Background(), store2, pack, mrpackOpts(dl))
+	if err != nil {
+		t.Fatalf("ImportMrpack: %v", err)
+	}
+	want := modsAndConfig(t, gameDir)
+	if len(want) != 3 {
+		t.Fatalf("source snapshot = %v, want 3 files", want)
+	}
+	if got := modsAndConfig(t, store2.GameDir(imp.ID)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("round trip mismatch:\n got %v\nwant %v", got, want)
+	}
 }

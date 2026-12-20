@@ -41,11 +41,8 @@ func Import(s *instance.Store, zipPath string) (*instance.Instance, error) {
 
 	// Step 1: validate all entries before creating anything on disk.
 	for _, f := range zr.File {
-		if f.Mode()&os.ModeSymlink != 0 {
-			return nil, errors.New("arquivo inválido: links simbólicos não são permitidos")
-		}
-		if (f.Mode()&os.ModeType) != 0 && !f.Mode().IsDir() {
-			return nil, errors.New("arquivo inválido: tipo de entrada não suportado")
+		if err := checkEntryMode(f); err != nil {
+			return nil, err
 		}
 		clean, err := validateEntryName(f.Name)
 		if err != nil {

@@ -17,9 +17,9 @@ type DialogService struct {
 // PickImportZip opens a native file picker for importing an instance .zip.
 func (d *DialogService) PickImportZip() (string, error) {
 	dlg := d.app.Dialog.OpenFile().
-		SetTitle("Importar instância").
+		SetTitle("Importar instância ou modpack").
 		CanChooseFiles(true).
-		AddFilter("Instância zlauncher (*.zip)", "*.zip")
+		AddFilter("Instância ou modpack (*.zip, *.mrpack)", "*.zip;*.mrpack")
 	if d.win != nil {
 		dlg.AttachToWindow(d.win)
 	}

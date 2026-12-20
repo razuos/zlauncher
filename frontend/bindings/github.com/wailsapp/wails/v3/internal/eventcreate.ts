@@ -15,7 +15,8 @@ function configure() {
         "error": $$createType0,
         "game:exited": $$createType1,
         "game:started": $$createType2,
-        "prepare:progress": $$createType3,
+        "import:progress": $$createType3,
+        "prepare:progress": $$createType4,
     }));
 }
 
@@ -23,6 +24,7 @@ function configure() {
 const $$createType0 = app$0.ErrorEvent.createFrom;
 const $$createType1 = app$0.GameExitedEvent.createFrom;
 const $$createType2 = app$0.GameStartedEvent.createFrom;
-const $$createType3 = app$0.PrepareProgressEvent.createFrom;
+const $$createType3 = app$0.ImportProgressEvent.createFrom;
+const $$createType4 = app$0.PrepareProgressEvent.createFrom;
 
 configure();

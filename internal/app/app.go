@@ -14,10 +14,13 @@ import (
 	"sync"
 	"time"
 
+	"zlauncher/internal/download"
 	"zlauncher/internal/exportimport"
 	"zlauncher/internal/instance"
 	"zlauncher/internal/launch"
 	"zlauncher/internal/meta"
+	"zlauncher/internal/modrinth"
+	"zlauncher/internal/mods"
 	"zlauncher/internal/paths"
 )
 
@@ -94,6 +97,11 @@ type App struct {
 	preparing    map[string]context.CancelFunc
 	forceStopped map[string]bool
 
+	modrinth *modrinth.Client
+	modCache *mods.Cache
+	modDL    *download.Downloader
+	modOps   map[string]bool // guarded by mu
+
 	Emit func(Event)
 }
 
@@ -113,6 +121,10 @@ func New(root string, emit func(Event)) (*App, error) {
 		running:         make(map[string]*launch.Process),
 		preparing:       make(map[string]context.CancelFunc),
 		forceStopped:    make(map[string]bool),
+		modrinth:        modrinth.New("zlauncher/" + defaultLauncherVersion),
+		modCache:        &mods.Cache{Dir: filepath.Join(root, "meta", "modrinth")},
+		modDL:           &download.Downloader{},
+		modOps:          make(map[string]bool),
 		Emit:            emit,
 	}, nil
 }

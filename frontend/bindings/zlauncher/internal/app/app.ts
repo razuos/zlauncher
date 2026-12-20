@@ -14,6 +14,12 @@ import * as instance$0 from "../instance/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as meta$0 from "../meta/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as modrinth$0 from "../modrinth/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as mods$0 from "../mods/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -70,6 +76,10 @@ export function ImportInstance(zipPath: string): $CancellablePromise<$models.Ins
     });
 }
 
+export function InstallMod(id: string, projectID: string): $CancellablePromise<void> {
+    return $Call.ByID(1229187781, id, projectID);
+}
+
 export function InstanceDir(id: string): $CancellablePromise<string> {
     return $Call.ByID(3704991046, id);
 }
@@ -89,6 +99,12 @@ export function ListLoaderVersions(mc: string): $CancellablePromise<meta$0.Loade
 export function ListMinecraftVersions(loaderType: string): $CancellablePromise<string[]> {
     return $Call.ByID(2316537386, loaderType).then(($result: any) => {
         return $$createType5($result);
+    });
+}
+
+export function ListMods(id: string): $CancellablePromise<mods$0.Mod[]> {
+    return $Call.ByID(2490761649, id).then(($result: any) => {
+        return $$createType7($result);
     });
 }
 
@@ -120,13 +136,27 @@ export function Play(id: string): $CancellablePromise<void> {
     return $Call.ByID(1203138470, id);
 }
 
+export function RemoveMod(id: string, file: string): $CancellablePromise<void> {
+    return $Call.ByID(3291913968, id, file);
+}
+
+export function SearchMods(id: string, query: string): $CancellablePromise<modrinth$0.SearchHit[]> {
+    return $Call.ByID(2882913237, id, query).then(($result: any) => {
+        return $$createType9($result);
+    });
+}
+
+export function SetModEnabled(id: string, file: string, enabled: boolean): $CancellablePromise<void> {
+    return $Call.ByID(93345881, id, file, enabled);
+}
+
 export function SetPlayerName(name: string): $CancellablePromise<void> {
     return $Call.ByID(4083522914, name);
 }
 
 export function SystemInfo(): $CancellablePromise<$models.SystemInfo> {
     return $Call.ByID(596073365).then(($result: any) => {
-        return $$createType6($result);
+        return $$createType10($result);
     });
 }
 
@@ -143,4 +173,8 @@ const $$createType2 = $Create.Array($$createType0);
 const $$createType3 = meta$0.LoaderVersion.createFrom;
 const $$createType4 = $Create.Array($$createType3);
 const $$createType5 = $Create.Array($Create.Any);
-const $$createType6 = $models.SystemInfo.createFrom;
+const $$createType6 = mods$0.Mod.createFrom;
+const $$createType7 = $Create.Array($$createType6);
+const $$createType8 = modrinth$0.SearchHit.createFrom;
+const $$createType9 = $Create.Array($$createType8);
+const $$createType10 = $models.SystemInfo.createFrom;

@@ -11,6 +11,13 @@
 import { Call as $Call, CancellablePromise as $CancellablePromise, Create as $Create } from "@wailsio/runtime";
 
 /**
+ * PickExportMrpack opens a native save dialog for exporting an instance .mrpack.
+ */
+export function PickExportMrpack(defaultName: string): $CancellablePromise<string> {
+    return $Call.ByID(3665793292, defaultName);
+}
+
+/**
  * PickExportZip opens a native save dialog for exporting an instance .zip.
  */
 export function PickExportZip(defaultName: string): $CancellablePromise<string> {

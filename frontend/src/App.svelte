@@ -12,6 +12,8 @@
     type InstanceView,
     type PrepareProgressEvent,
   } from "../bindings/zlauncher/internal/app/models.js";
+  import CopyWorldModal from "./lib/CopyWorldModal.svelte";
+  import ModsModal from "./lib/ModsModal.svelte";
   import ExportModal from "./lib/ExportModal.svelte";
   import InstanceModal from "./lib/InstanceModal.svelte";
 
@@ -53,8 +55,16 @@
     null,
   );
   let exportTarget = $state<InstanceView | null>(null);
+  let copyWorldSource = $state<InstanceView | null>(null);
+  let modsTarget = $state<InstanceView | null>(null);
   let deleteTarget = $state<InstanceView | null>(null);
   let importing = $state(false);
+  let importProgress = $state<{ done: number; total: number } | null>(null);
+  const importLabel = $derived(
+    importProgress && importProgress.total > 0
+      ? `Importando… ${importProgress.done}/${importProgress.total}`
+      : "Importando…",
+  );
 
   const selectedInstance = $derived(instances.find((i) => i.id === selectedId) ?? null);
   const selectedProgress = $derived(selectedId ? (preparing[selectedId] ?? null) : null);
@@ -170,6 +180,7 @@
   async function handleImport() {
     if (importing) return;
     importing = true;
+    importProgress = null;
     try {
       const zipPath = await DialogService.PickImportZip();
       if (!zipPath) return;
@@ -180,6 +191,7 @@
       showNotice("error", errorText(err));
     } finally {
       importing = false;
+      importProgress = null;
     }
   }
 
@@ -256,6 +268,9 @@
       preparing = { ...preparing, [p.id]: p };
     });
 
+    const offImport = Events.On(AppEvents.ImportProgress, (ev: { data?: { done: number; total: number } }) => {
+      if (ev.data) importProgress = ev.data;
+    });
     const offCancelled = Events.On("prepare:cancelled", (ev: { data?: { id?: string } }) => {
       const id = ev.data?.id;
       if (!id) return;
@@ -326,6 +341,7 @@
 
     return () => {
       offProgress();
+      offImport();
       offCancelled();
       offStarted();
       offExited();
@@ -500,6 +516,28 @@
                   <button
                     type="button"
                     role="menuitem"
+                    onclick={() => {
+                      openMenuId = null;
+                      copyWorldSource = inst;
+                    }}
+                  >
+                    Copiar mundo…
+                  </button>
+                  {#if inst.loaderType === "fabric"}
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onclick={() => {
+                        openMenuId = null;
+                        modsTarget = inst;
+                      }}
+                    >
+                      Mods…
+                    </button>
+                  {/if}
+                  <button
+                    type="button"
+                    role="menuitem"
                     onclick={() => void handleOpenDir(inst)}
                   >
                     Abrir pasta
@@ -550,7 +588,7 @@
         disabled={importing}
         onclick={() => void handleImport()}
       >
-        {importing ? "Importando…" : "Importar"}
+        {importing ? importLabel : "Importar"}
       </button>
     </div>
   </main>
@@ -612,6 +650,22 @@
       showNotice("info", `Instância “${exportedName}” exportada.`);
     }}
   />
+{/if}
+
+{#if copyWorldSource}
+  <CopyWorldModal
+    instance={copyWorldSource}
+    {instances}
+    onclose={() => (copyWorldSource = null)}
+    oncopied={(worldName, target) => {
+      copyWorldSource = null;
+      showNotice("info", `Mundo “${worldName}” copiado para “${target.name}”.`);
+    }}
+  />
+{/if}
+
+{#if modsTarget}
+  <ModsModal instance={modsTarget} onclose={() => (modsTarget = null)} />
 {/if}
 
 {#if deleteTarget}

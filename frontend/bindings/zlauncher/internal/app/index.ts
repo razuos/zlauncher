@@ -10,6 +10,7 @@ export {
     ErrorEvent,
     GameExitedEvent,
     GameStartedEvent,
+    ImportProgressEvent,
     InstanceRequest,
     InstanceView,
     PrepareProgressEvent,

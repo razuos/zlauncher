@@ -9,6 +9,10 @@ Launcher simples de Minecraft Java (Linux x64 e Windows x64) construído com Go,
 - Modo offline (apenas nome do jogador).
 - Gerenciamento automático do runtime Java oficial da Mojang.
 - Exportação e importação de instâncias em `.zip`.
+- Mods via Modrinth por instância (instâncias Fabric).
+- Exportação e importação de modpacks .mrpack.
+- Criação de instância a partir de modpacks do Modrinth.
+- Cópia de mundos entre instâncias.
 - Instalação 100% portátil.
 
 ## Layout portátil de dados

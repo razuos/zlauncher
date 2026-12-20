@@ -14,10 +14,13 @@ import (
 	"sync"
 	"time"
 
+	"zlauncher/internal/download"
 	"zlauncher/internal/exportimport"
 	"zlauncher/internal/instance"
 	"zlauncher/internal/launch"
 	"zlauncher/internal/meta"
+	"zlauncher/internal/modrinth"
+	"zlauncher/internal/mods"
 	"zlauncher/internal/paths"
 )
 
@@ -94,6 +97,11 @@ type App struct {
 	preparing    map[string]context.CancelFunc
 	forceStopped map[string]bool
 
+	modrinth *modrinth.Client
+	modCache *mods.Cache
+	modDL    *download.Downloader
+	modOps   map[string]bool // guarded by mu
+
 	Emit func(Event)
 }
 
@@ -113,6 +121,10 @@ func New(root string, emit func(Event)) (*App, error) {
 		running:         make(map[string]*launch.Process),
 		preparing:       make(map[string]context.CancelFunc),
 		forceStopped:    make(map[string]bool),
+		modrinth:        modrinth.New("zlauncher/" + defaultLauncherVersion),
+		modCache:        &mods.Cache{Dir: filepath.Join(root, "meta", "modrinth")},
+		modDL:           &download.Downloader{},
+		modOps:          make(map[string]bool),
 		Emit:            emit,
 	}, nil
 }
@@ -299,29 +311,9 @@ func (a *App) UpdateInstance(id string, req InstanceRequest) (InstanceView, erro
 	if name := strings.TrimSpace(req.Name); name != "" {
 		in.Name = name
 	}
-	if mcVer := strings.TrimSpace(req.MinecraftVersion); mcVer != "" {
-		in.MinecraftVersion = mcVer
-	}
-
-	loaderType := req.LoaderType
-	if loaderType == "" {
-		loaderType = in.Loader.Type
-	}
-	loaderVer := strings.TrimSpace(req.LoaderVersion)
-	switch loaderType {
-	case "vanilla":
-		in.Loader = instance.Loader{Type: "vanilla", Version: ""}
-	case "fabric":
-		if loaderVer == "" {
-			loaderVer, err = a.firstStableLoader(context.Background(), in.MinecraftVersion)
-			if err != nil {
-				log.Printf("zlauncher: resolve default fabric loader for %s: %v", in.MinecraftVersion, err)
-				return InstanceView{}, errors.New(friendlyError(err))
-			}
-		}
-		in.Loader = instance.Loader{Type: "fabric", Version: loaderVer}
-	default:
-		return InstanceView{}, fmt.Errorf("Loader não suportado: %s", loaderType)
+	// Minecraft version and loader type are fixed at creation; only the Fabric loader version may change.
+	if v := strings.TrimSpace(req.LoaderVersion); v != "" && in.Loader.Type == "fabric" {
+		in.Loader.Version = v
 	}
 
 	if req.MemoryMB > 0 {
@@ -356,9 +348,25 @@ func (a *App) DuplicateInstance(id string) (InstanceView, error) {
 	return a.toView(*dup), nil
 }
 
+func (a *App) ListWorlds(id string) ([]string, error) {
+	return a.store.ListWorlds(id)
+}
+
+// CopyWorld copies a world between instances and returns the name it got in the destination.
+func (a *App) CopyWorld(srcID, world, dstID string) (string, error) {
+	a.mu.Lock()
+	busy := a.running[srcID] != nil
+	a.mu.Unlock()
+	if busy {
+		// The game rewrites the world while open; a copy taken now could be half-saved.
+		return "", errors.New("Feche o jogo dessa instância antes de copiar o mundo")
+	}
+	return a.store.CopyWorld(srcID, world, dstID)
+}
+
 func (a *App) DeleteInstance(id string) error {
 	a.mu.Lock()
-	busy := a.running[id] != nil || a.preparing[id] != nil
+	busy := a.running[id] != nil || a.preparing[id] != nil || a.modOps[id]
 	a.mu.Unlock()
 	if busy {
 		return errors.New("Não é possível excluir uma instância enquanto ela está aberta")
@@ -373,12 +381,66 @@ func (a *App) ExportInstance(id, destZip string, opt exportimport.ExportOptions)
 	return exportimport.Export(a.store, id, opt, destZip, a.launcherVersion)
 }
 
+// ExportMrpack writes the instance as a Modrinth modpack; it needs Modrinth to identify the mods.
+func (a *App) ExportMrpack(id, destPath string, includeOptions bool) error {
+	err := exportimport.ExportMrpack(context.Background(), a.store, id, includeOptions, a.modrinth, destPath)
+	if errors.Is(err, exportimport.ErrOffline) {
+		return err
+	}
+	return modrinthError(err)
+}
+
+type ImportProgressEvent struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
+
 func (a *App) ImportInstance(zipPath string) (InstanceView, error) {
-	in, err := exportimport.Import(a.store, zipPath)
+	isMrpack, err := exportimport.IsMrpack(zipPath)
+	if err != nil {
+		return InstanceView{}, err
+	}
+	var in *instance.Instance
+	if isMrpack {
+		in, err = a.importMrpack(context.Background(), zipPath)
+	} else {
+		in, err = exportimport.Import(a.store, zipPath)
+	}
 	if err != nil {
 		return InstanceView{}, err
 	}
 	return a.toView(*in), nil
+}
+
+// supportedMC reports whether a Minecraft version is one zlauncher can run (1.21 and newer).
+func (a *App) supportedMC(ctx context.Context) (func(string) bool, error) {
+	releases, err := a.launcher.Meta.Releases(ctx)
+	if err != nil {
+		return nil, errors.New(friendlyError(err))
+	}
+	supported := make(map[string]bool, len(releases))
+	for _, r := range releases {
+		supported[r.ID] = true
+	}
+	return func(mc string) bool { return supported[mc] }, nil
+}
+
+func (a *App) importMrpack(ctx context.Context, zipPath string) (*instance.Instance, error) {
+	supported, err := a.supportedMC(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := exportimport.ImportMrpack(ctx, a.store, zipPath, exportimport.MrpackImportOptions{
+		DL:          a.modDL,
+		SupportedMC: supported,
+		OnProgress: func(p download.Progress) {
+			a.emit("import:progress", ImportProgressEvent{Done: p.Done, Total: p.Total})
+		},
+	})
+	if errors.Is(err, exportimport.ErrMrpackDownload) {
+		return nil, modrinthError(err)
+	}
+	return in, err
 }
 
 func (a *App) Play(id string) error {
@@ -399,6 +461,10 @@ func (a *App) Play(id string) error {
 	if a.running[id] != nil || a.preparing[id] != nil {
 		a.mu.Unlock()
 		return errors.New(errAlreadyRunning)
+	}
+	if a.modOps[id] {
+		a.mu.Unlock()
+		return errors.New("Aguarde a operação atual terminar")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.preparing[id] = cancel

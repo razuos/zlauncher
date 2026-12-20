@@ -85,6 +85,31 @@ export class GameStartedEvent {
     }
 }
 
+export class ImportProgressEvent {
+    "done": number;
+    "total": number;
+
+    /** Creates a new ImportProgressEvent instance. */
+    constructor($$source: Partial<ImportProgressEvent> = {}) {
+        if (!("done" in $$source)) {
+            this["done"] = 0;
+        }
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportProgressEvent instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ImportProgressEvent {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ImportProgressEvent($$parsedSource as Partial<ImportProgressEvent>);
+    }
+}
+
 export class InstanceRequest {
     "name": string;
     "minecraftVersion": string;

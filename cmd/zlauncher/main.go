@@ -17,6 +17,7 @@ import (
 
 func init() {
 	application.RegisterEvent[app.PrepareProgressEvent]("prepare:progress")
+	application.RegisterEvent[app.ImportProgressEvent]("import:progress")
 	application.RegisterEvent[app.GameStartedEvent]("game:started")
 	application.RegisterEvent[app.GameExitedEvent]("game:exited")
 	application.RegisterEvent[app.ErrorEvent]("error")

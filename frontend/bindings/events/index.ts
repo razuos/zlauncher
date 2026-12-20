@@ -24,6 +24,11 @@ export const GameExited = "game:exited";
 export const GameStarted = "game:started";
 
 /**
+ * Name of the custom event "import:progress".
+ */
+export const ImportProgress = "import:progress";
+
+/**
  * Name of the custom event "prepare:progress".
  */
 export const PrepareProgress = "prepare:progress";

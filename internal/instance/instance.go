@@ -236,6 +236,16 @@ func validID(id string) bool {
 }
 
 func copyInstanceDir(srcDir, dstDir string) error {
+	return copyTree(srcDir, dstDir, func(slashRel string, isDir bool) bool {
+		if isDir {
+			return slashRel == "logs" || slashRel == "minecraft/logs"
+		}
+		return slashRel == "instance.json"
+	})
+}
+
+// copyTree copies regular files and dirs from srcDir to dstDir; skip may be nil.
+func copyTree(srcDir, dstDir string, skip func(slashRel string, isDir bool) bool) error {
 	return filepath.WalkDir(srcDir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -247,11 +257,10 @@ func copyInstanceDir(srcDir, dstDir string) error {
 		if rel == "." {
 			return os.MkdirAll(dstDir, 0o755)
 		}
-		slashRel := filepath.ToSlash(rel)
-		if d.IsDir() && (slashRel == "logs" || slashRel == "minecraft/logs") {
-			return filepath.SkipDir
-		}
-		if slashRel == "instance.json" {
+		if skip != nil && skip(filepath.ToSlash(rel), d.IsDir()) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		dstPath := filepath.Join(dstDir, rel)

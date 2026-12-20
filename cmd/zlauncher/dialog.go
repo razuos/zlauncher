@@ -26,6 +26,26 @@ func (d *DialogService) PickImportZip() (string, error) {
 	return dlg.PromptForSingleSelection()
 }
 
+// PickExportMrpack opens a native save dialog for exporting an instance .mrpack.
+func (d *DialogService) PickExportMrpack(defaultName string) (string, error) {
+	filename := instance.Slug(defaultName) + ".mrpack"
+	dlg := d.app.Dialog.SaveFile().
+		SetMessage("Exportar modpack").
+		SetFilename(filename).
+		AddFilter("Modpack (*.mrpack)", "*.mrpack")
+	if d.win != nil {
+		dlg.AttachToWindow(d.win)
+	}
+	dest, err := dlg.PromptForSingleSelection()
+	if err != nil || dest == "" {
+		return dest, err
+	}
+	if !strings.HasSuffix(strings.ToLower(dest), ".mrpack") {
+		dest += ".mrpack"
+	}
+	return dest, nil
+}
+
 // PickExportZip opens a native save dialog for exporting an instance .zip.
 func (d *DialogService) PickExportZip(defaultName string) (string, error) {
 	filename := instance.Slug(defaultName) + ".zip"

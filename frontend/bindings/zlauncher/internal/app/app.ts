@@ -60,6 +60,13 @@ export function ExportInstance(id: string, destZip: string, opt: exportimport$0.
     return $Call.ByID(2502846869, id, destZip, opt);
 }
 
+/**
+ * ExportMrpack writes the instance as a Modrinth modpack; it needs Modrinth to identify the mods.
+ */
+export function ExportMrpack(id: string, destPath: string, includeOptions: boolean): $CancellablePromise<void> {
+    return $Call.ByID(422934096, id, destPath, includeOptions);
+}
+
 export function ForceStop(id: string): $CancellablePromise<void> {
     return $Call.ByID(2331542551, id);
 }

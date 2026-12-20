@@ -381,6 +381,15 @@ func (a *App) ExportInstance(id, destZip string, opt exportimport.ExportOptions)
 	return exportimport.Export(a.store, id, opt, destZip, a.launcherVersion)
 }
 
+// ExportMrpack writes the instance as a Modrinth modpack; it needs Modrinth to identify the mods.
+func (a *App) ExportMrpack(id, destPath string, includeOptions bool) error {
+	err := exportimport.ExportMrpack(context.Background(), a.store, id, includeOptions, a.modrinth, destPath)
+	if errors.Is(err, exportimport.ErrOffline) {
+		return err
+	}
+	return modrinthError(err)
+}
+
 func (a *App) ImportInstance(zipPath string) (InstanceView, error) {
 	in, err := exportimport.Import(a.store, zipPath)
 	if err != nil {

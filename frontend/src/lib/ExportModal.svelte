@@ -12,6 +12,7 @@
 
   let { instance, onclose, onexported }: Props = $props();
 
+  let format = $state<"zip" | "mrpack">("zip");
   let includeOptions = $state(true);
   let includeSaves = $state(false);
   let exporting = $state(false);
@@ -27,6 +28,16 @@
     errorMsg = "";
     exporting = true;
     try {
+      if (format === "mrpack") {
+        const dest = await DialogService.PickExportMrpack(instance.name);
+        if (!dest) {
+          exporting = false;
+          return;
+        }
+        await AppService.ExportMrpack(instance.id, dest, includeOptions);
+        onexported(dest);
+        return;
+      }
       const dest = await DialogService.PickExportZip(instance.name);
       if (!dest) {
         exporting = false;
@@ -67,19 +78,44 @@
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="export-modal-title">
     <h2 id="export-modal-title">Exportar “{instance.name}”</h2>
 
-    <p class="hint">
-      Mods, configurações de mods, resource packs e shader packs são sempre incluídos.
-    </p>
+    <div class="segmented" role="group" aria-label="Formato">
+      <button
+        type="button"
+        class:active={format === "zip"}
+        disabled={exporting}
+        onclick={() => (format = "zip")}
+      >
+        Completo (.zip)
+      </button>
+      <button
+        type="button"
+        class:active={format === "mrpack"}
+        disabled={exporting}
+        onclick={() => (format = "mrpack")}
+      >
+        Modpack (.mrpack)
+      </button>
+    </div>
+
+    {#if format === "zip"}
+      <p class="hint">
+        Mods, configurações de mods, resource packs e shader packs são sempre incluídos.
+      </p>
+    {:else}
+      <p class="hint">Leve. Os mods são baixados ao importar.</p>
+    {/if}
 
     <label class="checkbox-row">
       <input type="checkbox" bind:checked={includeOptions} disabled={exporting} />
       <span>Incluir configurações (options.txt)</span>
     </label>
 
-    <label class="checkbox-row">
-      <input type="checkbox" bind:checked={includeSaves} disabled={exporting} />
-      <span>Incluir mundos</span>
-    </label>
+    {#if format === "zip"}
+      <label class="checkbox-row">
+        <input type="checkbox" bind:checked={includeSaves} disabled={exporting} />
+        <span>Incluir mundos</span>
+      </label>
+    {/if}
 
     {#if errorMsg}
       <p class="inline-error">{errorMsg}</p>
@@ -97,6 +133,29 @@
 </div>
 
 <style>
+  .segmented {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .segmented button {
+    padding: 7px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--text-muted);
+    font-weight: 500;
+    transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  }
+
+  .segmented button.active {
+    background: var(--surface-active);
+    border-color: var(--accent);
+    color: var(--text);
+  }
+
   .hint {
     margin: 0 0 14px;
     font-size: 13px;

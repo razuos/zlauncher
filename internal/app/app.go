@@ -299,29 +299,9 @@ func (a *App) UpdateInstance(id string, req InstanceRequest) (InstanceView, erro
 	if name := strings.TrimSpace(req.Name); name != "" {
 		in.Name = name
 	}
-	if mcVer := strings.TrimSpace(req.MinecraftVersion); mcVer != "" {
-		in.MinecraftVersion = mcVer
-	}
-
-	loaderType := req.LoaderType
-	if loaderType == "" {
-		loaderType = in.Loader.Type
-	}
-	loaderVer := strings.TrimSpace(req.LoaderVersion)
-	switch loaderType {
-	case "vanilla":
-		in.Loader = instance.Loader{Type: "vanilla", Version: ""}
-	case "fabric":
-		if loaderVer == "" {
-			loaderVer, err = a.firstStableLoader(context.Background(), in.MinecraftVersion)
-			if err != nil {
-				log.Printf("zlauncher: resolve default fabric loader for %s: %v", in.MinecraftVersion, err)
-				return InstanceView{}, errors.New(friendlyError(err))
-			}
-		}
-		in.Loader = instance.Loader{Type: "fabric", Version: loaderVer}
-	default:
-		return InstanceView{}, fmt.Errorf("Loader não suportado: %s", loaderType)
+	// Minecraft version and loader type are fixed at creation; only the Fabric loader version may change.
+	if v := strings.TrimSpace(req.LoaderVersion); v != "" && in.Loader.Type == "fabric" {
+		in.Loader.Version = v
 	}
 
 	if req.MemoryMB > 0 {
@@ -354,6 +334,22 @@ func (a *App) DuplicateInstance(id string) (InstanceView, error) {
 		return InstanceView{}, err
 	}
 	return a.toView(*dup), nil
+}
+
+func (a *App) ListWorlds(id string) ([]string, error) {
+	return a.store.ListWorlds(id)
+}
+
+// CopyWorld copies a world between instances and returns the name it got in the destination.
+func (a *App) CopyWorld(srcID, world, dstID string) (string, error) {
+	a.mu.Lock()
+	busy := a.running[srcID] != nil
+	a.mu.Unlock()
+	if busy {
+		// The game rewrites the world while open; a copy taken now could be half-saved.
+		return "", errors.New("Feche o jogo dessa instância antes de copiar o mundo")
+	}
+	return a.store.CopyWorld(srcID, world, dstID)
 }
 
 func (a *App) DeleteInstance(id string) error {

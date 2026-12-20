@@ -23,6 +23,13 @@ export function CancelPrepare(id: string): $CancellablePromise<void> {
     return $Call.ByID(3654600589, id);
 }
 
+/**
+ * CopyWorld copies a world between instances and returns the name it got in the destination.
+ */
+export function CopyWorld(srcID: string, world: string, dstID: string): $CancellablePromise<string> {
+    return $Call.ByID(2737714807, srcID, world, dstID);
+}
+
 export function CreateInstance(req: $models.InstanceRequest): $CancellablePromise<$models.InstanceView> {
     return $Call.ByID(4152958515, req).then(($result: any) => {
         return $$createType0($result);
@@ -81,6 +88,12 @@ export function ListLoaderVersions(mc: string): $CancellablePromise<meta$0.Loade
 
 export function ListMinecraftVersions(loaderType: string): $CancellablePromise<string[]> {
     return $Call.ByID(2316537386, loaderType).then(($result: any) => {
+        return $$createType5($result);
+    });
+}
+
+export function ListWorlds(id: string): $CancellablePromise<string[]> {
+    return $Call.ByID(1448194377, id).then(($result: any) => {
         return $$createType5($result);
     });
 }

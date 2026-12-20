@@ -119,7 +119,8 @@
       loaderVersion = instance.loaderVersion;
       memoryMB = clampMemory(instance.memoryMB || systemInfo.defaultMemoryMB || 4096);
       extraJvmText = (instance.extraJvmArgs ?? []).join("\n");
-      void loadMinecraftVersions(loaderType, true);
+      // Version and loader type are fixed after creation; only the Fabric loader version is editable.
+      if (loaderType === "fabric") void loadFabricLoaders(mcVersion, true);
     } else {
       name = "";
       loaderType = "vanilla";
@@ -219,6 +220,15 @@
         />
       </div>
 
+      {#if mode === "edit"}
+      <div class="field">
+        <span class="field-label">Versão</span>
+        <p class="fixed-value">
+          {loaderType === "fabric" ? "Fabric" : "Vanilla"} {mcVersion}
+        </p>
+        <p class="fixed-hint">A versão não pode ser alterada depois de criar a instância.</p>
+      </div>
+      {:else}
       <div class="field">
         <span class="field-label">Loader</span>
         <div class="segmented" role="group" aria-label="Loader">
@@ -258,6 +268,7 @@
           {/if}
         </select>
       </div>
+      {/if}
 
       <div class="advanced-section">
         <button
@@ -354,6 +365,17 @@
     font-size: 12px;
     color: var(--text-muted);
     font-weight: 500;
+  }
+
+  .fixed-value {
+    margin: 2px 0 0;
+    font-size: 14px;
+  }
+
+  .fixed-hint {
+    margin: 2px 0 0;
+    font-size: 12px;
+    color: var(--text-muted);
   }
 
   .segmented {

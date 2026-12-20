@@ -7,15 +7,11 @@ import { Create as $Create } from "@wailsio/runtime";
 
 export class Settings {
     "playerName": string;
-    "defaultMemoryMB": number;
 
     /** Creates a new Settings instance. */
     constructor($$source: Partial<Settings> = {}) {
         if (!("playerName" in $$source)) {
             this["playerName"] = "";
-        }
-        if (!("defaultMemoryMB" in $$source)) {
-            this["defaultMemoryMB"] = 0;
         }
 
         Object.assign(this, $$source);

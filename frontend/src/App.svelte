@@ -12,6 +12,7 @@
     type InstanceView,
     type PrepareProgressEvent,
   } from "../bindings/zlauncher/internal/app/models.js";
+  import CopyWorldModal from "./lib/CopyWorldModal.svelte";
   import ExportModal from "./lib/ExportModal.svelte";
   import InstanceModal from "./lib/InstanceModal.svelte";
 
@@ -53,6 +54,7 @@
     null,
   );
   let exportTarget = $state<InstanceView | null>(null);
+  let copyWorldSource = $state<InstanceView | null>(null);
   let deleteTarget = $state<InstanceView | null>(null);
   let importing = $state(false);
 
@@ -500,6 +502,16 @@
                   <button
                     type="button"
                     role="menuitem"
+                    onclick={() => {
+                      openMenuId = null;
+                      copyWorldSource = inst;
+                    }}
+                  >
+                    Copiar mundo…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
                     onclick={() => void handleOpenDir(inst)}
                   >
                     Abrir pasta
@@ -610,6 +622,18 @@
       const exportedName = exportTarget?.name ?? "";
       exportTarget = null;
       showNotice("info", `Instância “${exportedName}” exportada.`);
+    }}
+  />
+{/if}
+
+{#if copyWorldSource}
+  <CopyWorldModal
+    instance={copyWorldSource}
+    {instances}
+    onclose={() => (copyWorldSource = null)}
+    oncopied={(worldName, target) => {
+      copyWorldSource = null;
+      showNotice("info", `Mundo “${worldName}” copiado para “${target.name}”.`);
     }}
   />
 {/if}
